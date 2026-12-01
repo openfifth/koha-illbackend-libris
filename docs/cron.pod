@@ -21,9 +21,9 @@ This is where the interesting stuff happens:
  #!/bin/bash
  
  DATETIME=$(date +"%FT%H%M")
- GET_DATA="/path/to/koha-illbackend-libris/cron/get_data_from_libris.pl"
- CIRCSTAT="/path/to/koha-illbackend-libris/cron/circstatus2illstatus.pl"
- REMINDER="/path/to/koha-illbackend-libris/cron/reminder_notice.pl"
+ GET_DATA="/path/to/plugins/Koha/Plugin/Com/OpenFifth/Libris/cron/get_data_from_libris.pl"
+ CIRCSTAT="/path/to/plugins/Koha/Plugin/Com/OpenFifth/Libris/cron/circstatus2illstatus.pl"
+ REMINDER="/path/to/plugins/Koha/Plugin/Com/OpenFifth/Libris/cron/reminder_notice.pl"
  LOGDIR="/path/to/ill-libris-logdir"
  
  # Get outgoing requests
@@ -51,7 +51,7 @@ Adjust the "+30" in the last line if you want to keep logs for longer or shorter
 Append the file you created in /etc/cron.d, or create a new one with following contents
 
  DATETIME=date +"%FT%H%M"
- REMINDER="/path/to/koha-illbackend-libris/cron/reminder_notice.pl"
+ REMINDER="/path/to/plugins/Koha/Plugin/Com/OpenFifth/Libris/cron/reminder_notice.pl"
  LOGDIR="/path/to/ill-libris-logdir"
 
  # Send reminder notifications to patrons that have not yet retrieved the material

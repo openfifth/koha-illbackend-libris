@@ -5,7 +5,8 @@
 # DELETE FROM deletedborrowers WHERE borrowernumber = 12886;
 
 use Modern::Perl;
-use YAML::Syck qw( LoadFile );
+use YAML::XS qw( LoadFile );
+use Koha::Plugin::Com::OpenFifth::Libris;
 use Data::Dumper;
 $Data::Dumper::Sortkeys = 1;
 use Term::ANSIColor qw( :constants );
@@ -14,8 +15,7 @@ use C4::Context;
 use Koha::Patrons;
 
 # Get the path to, and read in, the Libris ILL config file
-my $config_file = C4::Context->config('interlibrary_loans')->{'libris_config'};
-my $config = LoadFile( $config_file );
+my $config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
 my $checked_config = $config;
 
 say Dumper $config;

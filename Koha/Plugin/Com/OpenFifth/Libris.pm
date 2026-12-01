@@ -1,4 +1,4 @@
-package Koha::Illbackends::Libris::Base;
+package Koha::Plugin::Com::OpenFifth::Libris;
 
 # Copyright Libriotech 2017
 #
@@ -18,13 +18,15 @@ package Koha::Illbackends::Libris::Base;
 # 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
 use Modern::Perl;
+use base qw(Koha::Plugins::Base);
 use DateTime;
 use JSON qw( decode_json );
-use YAML::Syck;
+use YAML::XS qw( Load LoadFile );
 use LWP::UserAgent;
 use LWP::Simple;
 use HTTP::Request;
 use Data::Dumper;
+use File::Basename qw( dirname );
 
 use C4::Biblio qw( AddBiblio ModBiblio DelBiblio );
 use C4::Context;
@@ -39,13 +41,28 @@ use Koha::Items;
 use utf8;
 require Koha::SearchEngine::Search;
 
+our $VERSION = '1.0.0';
+
+our $metadata = {
+    # NOTE: 'name' must match the backend name stored in illrequests.backend
+    # ('Libris'), as Koha::ILL::Request looks the backend plugin up by it.
+    name            => 'Libris',
+    author          => 'Open Fifth',
+    date_authored   => '2017-01-01',
+    date_updated    => '2026-12-01',
+    minimum_version => '25.11.00.000',
+    maximum_version => undef,
+    version         => $VERSION,
+    description     => 'Koha ILL backend for Libris ILL (used in Sweden)',
+};
+
 =pod
 
 =encoding UTF8
 
 =head1 NAME
 
-Koha::Illbackends::Libris::Base - Koha ILL Backend for Libris ILL (used in Sweden)
+Koha::Plugin::Com::OpenFifth::Libris - Koha ILL Backend for Libris ILL (used in Sweden)
 
 =head1 SYNOPSIS
 
@@ -114,15 +131,129 @@ Each of the above methods should return a hashref of the following format:
 
 =head3 new
 
-  my $backend = Koha::Illbackends::Libris::Base->new;
+  my $backend = Koha::Plugin::Com::OpenFifth::Libris->new;
 
 =cut
 
 sub new {
-    # -> instantiate the backend
-    my ( $class ) = @_;
-    my $self = {};
-    bless( $self, $class );
+    my ( $class, $args ) = @_;
+
+    # Our base class needs the metadata
+    $args->{'metadata'} = $metadata;
+    $args->{'metadata'}->{'class'} = $class;
+
+    return $class->SUPER::new($args);
+}
+
+=head2 Plugin methods
+
+=head3 install
+
+=head3 upgrade
+
+=head3 uninstall
+
+=cut
+
+sub install   { return 1; }
+sub uninstall { return 1; }
+
+sub upgrade {
+    my ( $self, $args ) = @_;
+    my $dt = dt_from_string();
+    $self->store_data( { last_upgraded => $dt->ymd('-') . ' ' . $dt->hms(':') } );
+    return 1;
+}
+
+=head3 configure
+
+Plugin configuration page. The configuration is a YAML document (see
+F<docs/config.pod>), stored in the plugin data under the key C<config_yaml>.
+
+=cut
+
+sub configure {
+    my ( $self, $args ) = @_;
+    my $cgi = $self->{'cgi'};
+
+    my $template = $self->get_template( { file => 'configure.tt' } );
+    my $error;
+
+    if ( $cgi->param('save') ) {
+        my $yaml = $cgi->param('config_yaml') // '';
+        my $parsed = eval { _parse_yaml($yaml) };
+        if ( $@ || ref $parsed ne 'HASH' ) {
+            $error = $@ || 'The configuration must be a YAML mapping';
+            $template->param( config_yaml => $yaml );
+        } else {
+            $self->store_data( { config_yaml => $yaml } );
+            $template->param( saved => 1, config_yaml => $yaml );
+        }
+    } else {
+        $template->param( config_yaml => $self->retrieve_data('config_yaml') // '' );
+    }
+
+    $template->param( error => $error );
+    $self->output_html( $template->output() );
+}
+
+=head3 ill_backend
+
+Required method for the C<ill_backend> plugin category. Returns the backend
+name, which is also stored in illrequests.backend.
+
+=cut
+
+sub ill_backend {
+    my ( $class, $args ) = @_;
+    return 'Libris';
+}
+
+=head2 Functions
+
+=head3 load_config
+
+  my $config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
+
+Returns the Libris configuration as a hashref. It can be called as a plain
+function (the cron scripts do). The configuration saved on the plugin
+configuration page is used. If none is saved, the legacy YAML file named by
+C<interlibrary_loans/libris_config> in koha-conf.xml is read, to ease migration
+from the old backend.
+
+=cut
+
+sub load_config {
+    my $plugin = __PACKAGE__->new( { enable_plugins => 1 } );
+    my $yaml   = $plugin ? $plugin->retrieve_data('config_yaml') : undef;
+    return _parse_yaml($yaml) if $yaml;
+
+    my $legacy = C4::Context->config('interlibrary_loans');
+    if ( ref $legacy eq 'HASH' && $legacy->{'libris_config'} ) {
+        return LoadFile( $legacy->{'libris_config'} );
+    }
+    die "No Libris configuration found. Configure the plugin first.\n";
+}
+
+# YAML::XS wants UTF-8 encoded bytes, not a decoded character string
+sub _parse_yaml {
+    my ($yaml) = @_;
+    utf8::encode($yaml) if utf8::is_utf8($yaml);
+    return Load($yaml);
+}
+
+=head2 ILL backend methods
+
+=head3 new_ill_backend
+
+Required method used by L<Koha::ILL::Request> load_backend.
+
+=cut
+
+sub new_ill_backend {
+    my ( $self, $params ) = @_;
+    $self->{_logger} = $params->{logger} if $params->{logger};
+    $self->{_config} = $params->{config} if $params->{config};
     return $self;
 }
 
@@ -142,19 +273,19 @@ false to indicate that capability is not implemented.
 =cut
 
 sub capabilities {
-    my $name = shift;
+    my ( $self, $name ) = @_;
 
     return 0;
 }
 
-=head3 metadata
+=head3 backend_metadata
 
 Return a hashref containing canonical values from the key/value
 illrequestattributes store.
 
 =cut
 
-sub metadata {
+sub backend_metadata {
     my ( $self, $request ) = @_;
     my $attrs = $request->extended_attributes;
 
@@ -249,7 +380,7 @@ sub metadata {
 
 Takes the raw/literal status given by the Libris API and returns a
 code corresponding to the status. These codes are then given names
-again in Koha::Illbackends::Libris::Base::status_graph().
+again in $self->status_graph().
 
 The codes listed here will be prefixed with IN_ or OUT_ to form the
 complete status code.
@@ -599,9 +730,8 @@ sub close {
     my ( $self, $params ) = @_;
     my $stage = $params->{other}->{stage};
     my $request = $params->{request};
-    my $ill_config_file = C4::Context->config('interlibrary_loans')->{'libris_config'};
-    my $ill_config = LoadFile( $ill_config_file );
-    my $sg = Koha::Illbackends::Libris::Base::status_graph();
+    my $ill_config = load_config();
+    my $sg = Koha::Plugin::Com::OpenFifth::Libris::status_graph();
 
     # Remove any holds (If we are clsoing a request that was never picked up there
     # should be a hold. If we are closing a request that has been on loan to a patron
@@ -721,8 +851,7 @@ sub receive {
     my $stage = $params->{other}->{stage};
     my $request = $params->{request};
 
-    my $ill_config_file = C4::Context->config('interlibrary_loans')->{'libris_config'};
-    my $ill_config = LoadFile( $ill_config_file );
+    my $ill_config = load_config();
 
     my $patron = Koha::Patrons->find({ borrowernumber => $request->borrowernumber });
 
@@ -1278,8 +1407,7 @@ this variable:
 sub userid2borrower {
 
     my ( $user_id ) = @_;
-    my $ill_config_file = C4::Context->config('interlibrary_loans')->{'libris_config'};
-    my $ill_config = LoadFile( $ill_config_file );
+    my $ill_config = load_config();
 
     # Cardnumber is default field to look in
     my $id_field = 'cardnumber';
@@ -1558,8 +1686,7 @@ sub _update_libris {
     warn "Handling request on behalf of $sigil";
 
     # Get the path to, and read in, the Libris ILL config file
-    my $ill_config_file = C4::Context->config('interlibrary_loans')->{'libris_config'};
-    my $ill_config = LoadFile( $ill_config_file );
+    my $ill_config = load_config();
 
     # Make sure relevant data for the active sigil/library are easily available
     $ill_config->{ 'libris_sigil' } = $sigil;
@@ -1677,8 +1804,7 @@ sub create {
     # -> initial placement of the request for an ILL order
     my ( $self, $params ) = @_;
 
-    my $ill_config_file = C4::Context->config('interlibrary_loans')->{'libris_config'};
-    my $ill_config = LoadFile( $ill_config_file );
+    my $ill_config = load_config();
 
 warn "In create";
 warn Dumper $params;
@@ -1907,8 +2033,7 @@ sub renew {
 
     my $request = $params->{request};
 
-    my $ill_config_file = C4::Context->config('interlibrary_loans')->{'libris_config'};
-    my $ill_config = LoadFile( $ill_config_file );
+    my $ill_config = load_config();
 
     my $patron = Koha::Patrons->find({ borrowernumber => $request->borrowernumber });
 

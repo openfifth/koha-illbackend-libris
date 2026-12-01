@@ -1,0 +1,38 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A Koha ILL (interlibrary loan) backend for Libris ILL, used by Swedish libraries. On the `plugin-backend` branch it is a **Koha ILL backend plugin** (`Koha::Plugin::Com::OpenFifth::Libris`, Koha 25.11+ only), following the pattern of the other Open Fifth backend plugins (`koha-ill-backend-plugin` is the baseline, `koha-ill-reprintsdesk` the fullest example). The legacy `Base.pm` backend (Koha 22.11 to 24.11) lives on `master`. Official API docs: <https://iller.libris.kb.se/librisfjarrlan/api/doc>.
+
+The plugin `name` metadata must stay `Libris`: Koha looks the backend plugin up by the name stored in `illrequests.backend`.
+
+Related repos in `plugins/`: `koha-plugin-bm_librisill` (an independent ILL re-implementation outside Koha's ILL module that copied several helpers from here) and `koha-plugin-libris-catalogue-import` (catalogue import only).
+
+## Commands
+
+No build or linter. Everything needs Koha's libraries (including `YAML::XS`), so run inside a KTD container.
+
+- Tests (`t/*.t`) run from the repo root (`use lib "."`): `prove t/`, or one file: `prove t/append_to_field.t`.
+- Syntax check: `perl -c Koha/Plugin/Com/OpenFifth/Libris.pm` with `PERL5LIB=/kohadevbox/koha:<repo>`.
+- `perl tools/check_config.pl` validates the saved configuration; `perl tools/check_request.pl <SIGIL-orderid>` inspects one Libris request; `perl dev/status_graph.pl` dumps the status graph.
+- Cron jobs live in `Koha/Plugin/Com/OpenFifth/Libris/cron/` and run as the Koha user, e.g. `sudo koha-shell -c "perl .../Libris/cron/get_data_from_libris.pl -v -d -m outgoing" <instance>` (`-m <mode>`, `--sigil`, `-s/-e` date range, `-t` test). See `docs/cron.pod`.
+- Package a .kpz: `zip -r koha-illbackend-libris-<version>.kpz Koha/` (tests, docs, tools stay out).
+
+## Architecture
+
+**`Koha/Plugin/Com/OpenFifth/Libris.pm` (~2200 lines) is the whole backend.** Koha's `Koha::ILL::Request` finds it through the plugin `ill_backend` method, calls `new_ill_backend`, then the standard backend interface: `new`, `name`, `capabilities`, `backend_metadata`, `status_graph`, `create`, `confirm`, `renew`, `cancel`, `status`, `update_status`/`close`, plus Libris-specific actions `receive`, `respond`, `set_status_read`. Each action returns the hashref contract documented at the top of `Base.pm` (`error`, `status`, `message`, `method`, `stage`, `next`, `value`) and is rendered by the matching template in `Koha/Plugin/Com/OpenFifth/Libris/intra-includes/<method>.inc` (staff) or `opac-includes/create.inc` (OPAC), located via the plugin's `bundle_path`.
+
+Key points that span files:
+
+- **Config** is a YAML document pasted into the plugin's configure page and stored in plugin data (`config_yaml`). `load_config()` is a plain function (cron scripts and tools call it) that returns it, falling back to the legacy koha-conf `interlibrary_loans/libris_config` file for migration. It has a per-sigil `libraries` hash (each with `libris_key`) plus global settings. All options are in `docs/config.pod`; add new ones there and to "NEW CONFIG VARIABLES" in `README.pod`. `get_data` substitutes `__sigil__` in API URL fragments using `libris_sigil` and `libris_key`, which callers must inject into the config hash for the chosen sigil (see `tools/check_request.pl`). YAML parsing uses `YAML::XS` (a Koha core dependency; `YAML::Syck` is not available in KTD).
+- **Status model:** Libris statuses are prefixed `IN_*` (requests to us) and `OUT_*` (requests from us) and are defined in `status_graph()` and mapped in `translate_status()`. The workflow is described in `docs/flow.pod`; the `Hidden` statuses in `docs/config.pod` (`ILLHiddenRequestStatuses`) refer to the same codes.
+- **Data flow with Libris:** `Libris/cron/get_data_from_libris.pl` polls the Libris API and creates/updates Koha ILL requests via `Base.pm` functions (`upsert_record`, `upsert_receiving_library`, `get_data_by_mode`); `Libris/cron/circstatus2illstatus.pl` syncs Koha circulation state into ILL statuses; `Libris/cron/reminder_notice.pl` queues reminder notices for ILL checkouts. Outgoing changes are pushed back through `_update_libris`. Requests can also be created manually via the "empty form" in `create()`.
+- **Biblios/items/patrons:** receiving creates a temporary biblio and item (itemtype `ill_itemtype`, switched to `ill_closed_itemtype` when done), looks up the patron through `userid2borrower` (honours `patron_id_field`, `patron_id_field_alt`, `patron_id_attributes`), and falls back to `unknown_patron`/`unknown_biblio`. Closing may delete the record/item and anonymise the request depending on `close_article_request_on_receive` / `delete_article_request_on_close`.
+
+## Conventions
+
+- Perl with `Modern::Perl`, POD-documented (documentation lives in `.pod` files and inline POD, not Markdown); Swedish UI strings and status names are intentional.
+- New helpers that are testable without a DB (like `_append_to_field`, `get_record_from_request`) get a unit test in `t/` loaded via `use_ok('Koha::Plugin::Com::OpenFifth::Libris')`.
+- Workspace-level Koha workflow (`kd` wrapper, KTD instances, Bugzilla patches) is described in the parent `AGENTS.md`; this repo itself uses GitHub PRs (origin: `Libriotech/koha-illbackend-libris`).

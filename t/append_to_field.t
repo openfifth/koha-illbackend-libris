@@ -4,7 +4,7 @@
 
 =head1 _append_to_field
 
-Tests for Koha::Illbackends::Libris::Base::_append_to_field
+Tests for Koha::Plugin::Com::OpenFifth::Libris::_append_to_field
 
 =cut
 
@@ -15,7 +15,7 @@ use Test::More tests => 3;
 use lib ".";
 
 BEGIN {
-    use_ok('Base');
+    use_ok('Koha::Plugin::Com::OpenFifth::Libris');
 }
 
 my $old_title  = 'My title';
@@ -34,7 +34,7 @@ $record->insert_fields_ordered( $old_field );
 
 my $old_value = $record->subfield( '245', 'a' );
 
-$record = Koha::Illbackends::Libris::Base::_append_to_field( $record, '245', 'a', $added_text );
+$record = Koha::Plugin::Com::OpenFifth::Libris::_append_to_field( $record, '245', 'a', $added_text );
 
 my $new_title_from_record = $record->subfield( '245', 'a' );
 

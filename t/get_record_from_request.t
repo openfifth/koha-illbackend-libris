@@ -4,7 +4,7 @@
 
 =head1 get_record_from_request
 
-Tests for Koha::Illbackends::Libris::Base::get_record_from_request
+Tests for Koha::Plugin::Com::OpenFifth::Libris::get_record_from_request
 
 =cut
 
@@ -17,7 +17,7 @@ use Test::More tests => 1;
 use lib ".";
 
 BEGIN {
-    use_ok('Base');
+    use_ok('Koha::Plugin::Com::OpenFifth::Libris');
 }
 
 __END__
@@ -30,7 +30,7 @@ my $request = {
     'title'  => 'My title with æøåäö',
 };
 
-my $record_from_request = Koha::Illbackends::Libris::Base::get_record_from_request( $request );
+my $record_from_request = Koha::Plugin::Com::OpenFifth::Libris::get_record_from_request( $request );
 my $marcxml = '<?xml version="1.0" encoding="UTF-8"?>
 <collection
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

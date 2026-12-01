@@ -27,7 +27,7 @@ try {
 use LWP;
 use LWP::UserAgent;
 use JSON qw( decode_json );
-use YAML::Syck;
+use YAML::XS qw( Load LoadFile );
 use Scalar::Util qw( reftype );
 use Getopt::Long;
 use Data::Dumper;
@@ -45,7 +45,7 @@ use C4::Reserves qw( AddReserve );
 use Koha::ILL::Comment;
 use Koha::ILL::Requests;
 use Koha::ILL::Request::Config;
-use Koha::Illbackends::Libris::Base;
+use Koha::Plugin::Com::OpenFifth::Libris;
 
 # Special treatment for some metadata elements, to make them show up in the main ILL table
 # Libris metadata elements on the left, Koha ILL metadata elements on the right
@@ -59,8 +59,7 @@ my %metadata_map = (
 my ( $libris_sigil, $mode, $start_date, $end_date, $limit, $refresh, $refresh_all, $verbose, $debug, $test ) = get_options();
 
 # Get the path to, and read in, the Libris ILL config file
-my $ill_config_file = C4::Context->config('interlibrary_loans')->{'libris_config'};
-my $ill_config = LoadFile( $ill_config_file );
+my $ill_config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
 say Dumper $ill_config if $debug;
 
 # $libris_sigil will only be set if we are using $mode. If we are doing a refresh,
@@ -107,7 +106,7 @@ if ( $refresh || $refresh_all ) {
         # Use this to set the active sigil and key in the config
         $ill_config->{ 'libris_sigil' } = $sigil;
         $ill_config->{ 'libris_key' } = $ill_config->{ 'libraries' }->{ $sigil }->{ 'libris_key' };
-        my $req_data = Koha::Illbackends::Libris::Base::get_request_data( $ill_config, $req->orderid );
+        my $req_data = Koha::Plugin::Com::OpenFifth::Libris::get_request_data( $ill_config, $req->orderid );
         if ( $refresh_count == 0 ) {
             # On the first pass we save the whole datastructure
             $data = $req_data;
@@ -127,11 +126,11 @@ if ( $refresh || $refresh_all ) {
     # Get data from Libris
     my $query = "start_date=$start_date&end_date=$end_date";
     say $query if $verbose;
-    $data = Koha::Illbackends::Libris::Base::get_data_by_mode( $ill_config, $mode, $query );
+    $data = Koha::Plugin::Com::OpenFifth::Libris::get_data_by_mode( $ill_config, $mode, $query );
 # All other operations
 } else {
     # Get data from Libris
-    $data = Koha::Illbackends::Libris::Base::get_data_by_mode( $ill_config, $mode );
+    $data = Koha::Plugin::Com::OpenFifth::Libris::get_data_by_mode( $ill_config, $mode );
 }
 
 say "Found $data->{'count'} requests" if $verbose;
@@ -198,7 +197,7 @@ REQUEST: foreach my $req ( @{ $data->{'ill_requests'} } ) {
             $userid =~ s/ //g;
             # FIXME Do more checking of the user_id?
             say "Looking for user_id=$userid";
-            $borrower = Koha::Illbackends::Libris::Base::userid2borrower( $userid );
+            $borrower = Koha::Plugin::Com::OpenFifth::Libris::userid2borrower( $userid );
         } else {
             # There is no userid, so use the unknown_patron
             $borrower = Koha::Patrons->find({ 'borrowernumber' => $ill_config->{ 'unknown_patron' } });
@@ -227,19 +226,19 @@ REQUEST: foreach my $req ( @{ $data->{'ill_requests'} } ) {
                 $biblionumber = $ill_config->{ 'unknown_biblio' };
             } else {
                 # Look for an actual bib record based on bib_id and MARC field 001
-                $biblionumber = Koha::Illbackends::Libris::Base::recordid2biblionumber( $req->{'bib_id'} );
+                $biblionumber = Koha::Plugin::Com::OpenFifth::Libris::recordid2biblionumber( $req->{'bib_id'} );
             }
         }
         # The loan was requested by another library, so we save or update data (from Libris) about the receiving library
         say "Looking for library_code=" . $receiving_library->{'library_code'};
-        $borrower = Koha::Illbackends::Libris::Base::upsert_receiving_library( $ill_config, $receiving_library->{'library_code'} );
+        $borrower = Koha::Plugin::Com::OpenFifth::Libris::upsert_receiving_library( $ill_config, $receiving_library->{'library_code'} );
         say "Found borrowernumber=" . $borrower->borrowernumber;
         # Set the prefix
         $status = 'OUT_';
 
     }
     # Translate from the literal status to a code
-    $status .= Koha::Illbackends::Libris::Base::translate_status( $req->{'status'} );
+    $status .= Koha::Plugin::Com::OpenFifth::Libris::translate_status( $req->{'status'} );
 
 ## Save or update the request in Koha
 
@@ -270,10 +269,10 @@ REQUEST: foreach my $req ( @{ $data->{'ill_requests'} } ) {
             next REQUEST;
         }
         # Update the record
-        ( $biblionumber, $itemnumber ) = Koha::Illbackends::Libris::Base::upsert_record( $ill_config, 'update', $req, $homebranch, $holdingbranch, $old_illrequest );
+        ( $biblionumber, $itemnumber ) = Koha::Plugin::Com::OpenFifth::Libris::upsert_record( $ill_config, 'update', $req, $homebranch, $holdingbranch, $old_illrequest );
         # Make a comment if the status changed
         if ( $status ne $old_illrequest->status ) {
-            my $sg = Koha::Illbackends::Libris::Base::status_graph();
+            my $sg = Koha::Plugin::Com::OpenFifth::Libris::status_graph();
             my $old_status = $sg->{ $old_illrequest->status }->{ 'name' };
             my $new_status = $sg->{ $status                 }->{ 'name' };
             my $comment = Koha::ILL::Comment->new({
@@ -332,7 +331,7 @@ REQUEST: foreach my $req ( @{ $data->{'ill_requests'} } ) {
         if ( $borrower ) {
             $borrower_branchcode = $borrower->branchcode;
         }
-        ( $biblionumber, $itemnumber ) = Koha::Illbackends::Libris::Base::upsert_record( $ill_config, 'insert', $req, $homebranch, $holdingbranch );
+        ( $biblionumber, $itemnumber ) = Koha::Plugin::Com::OpenFifth::Libris::upsert_record( $ill_config, 'insert', $req, $homebranch, $holdingbranch );
         # Create the request
         say "Going to create a new request" if $verbose;
         my $illrequest = Koha::ILL::Request->new;

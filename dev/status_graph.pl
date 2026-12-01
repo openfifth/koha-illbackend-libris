@@ -2,8 +2,8 @@
 
 use Modern::Perl;
 use Data::Dumper;
-use Koha::Illbackends::Libris::Base;
+use Koha::Plugin::Com::OpenFifth::Libris;
 
-my $sg = Koha::Illbackends::Libris::Base::status_graph();
+my $sg = Koha::Plugin::Com::OpenFifth::Libris::status_graph();
 
 say Dumper $sg;

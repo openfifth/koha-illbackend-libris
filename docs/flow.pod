@@ -52,9 +52,9 @@ New requests can come into the system a couple of different ways:
 
 =over 4
 
-=item * From the Libris API (processed by F<cron/get_data_from_libris.pm>)
+=item * From the Libris API (processed by F<Koha/Plugin/Com/OpenFifth/Libris/cron/get_data_from_libris.pl>)
 
-=item * The empty form (processed by create() in F<Base.pm>)
+=item * The empty form (processed by create() in F<Koha/Plugin/Com/OpenFifth/Libris.pm>)
 
 =back
 

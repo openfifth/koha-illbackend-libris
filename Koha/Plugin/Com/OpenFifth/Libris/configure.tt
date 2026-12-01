@@ -1,0 +1,46 @@
+[% USE raw %]
+[% INCLUDE 'doc-head-open.inc' %]
+<title>Koha: Libris ILL backend: Configuration</title>
+[% INCLUDE 'doc-head-close.inc' %]
+</head>
+<body>
+[% INCLUDE 'header.inc' %]
+[% INCLUDE 'cat-search.inc' %]
+
+<div id="breadcrumbs">
+    <a href="/cgi-bin/koha/mainpage.pl">Home</a> &rsaquo;
+    <a href="/cgi-bin/koha/plugins/plugins-home.pl">Plugins</a> &rsaquo;
+    Libris ILL backend &rsaquo; Configuration
+</div>
+
+<div id="doc3">
+    <h3>Libris ILL backend: Configuration</h3>
+
+    [% IF saved %]<div class="alert alert-success">Configuration saved.</div>[% END %]
+    [% IF error %]<div class="alert alert-danger">Invalid YAML: [% error | html %]</div>[% END %]
+
+    <form method="post">
+        <input type="hidden" name="class" value="[% CLASS | html %]" />
+        <input type="hidden" name="method" value="[% METHOD | html %]" />
+        <input type="hidden" name="save" value="1" />
+        [% INCLUDE 'csrf-token.inc' %]
+
+        <fieldset class="rows">
+            <legend>Libris configuration (YAML)</legend>
+            <p>
+                See <code>docs/config.pod</code> for all options. At minimum:
+                <code>libraries</code> (a map of sigil to <code>libris_key</code>),
+                <code>unknown_patron</code>, <code>unknown_biblio</code>,
+                <code>ill_branch</code>, <code>ill_itemtype</code>,
+                <code>ill_closed_itemtype</code>, <code>libris_borrowernumber</code>.
+            </p>
+            <textarea name="config_yaml" rows="30" cols="80" style="font-family: monospace;">[% config_yaml | html %]</textarea>
+        </fieldset>
+
+        <fieldset class="action">
+            <input type="submit" class="btn btn-primary" value="Save configuration" />
+        </fieldset>
+    </form>
+</div>
+
+[% INCLUDE 'intranet-bottom.inc' %]

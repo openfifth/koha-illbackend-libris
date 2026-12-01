@@ -13,23 +13,22 @@ try {
 };
 
 use Modern::Perl;
-use YAML::Syck;
+use YAML::XS qw( Load LoadFile );
 use Data::Dumper;
 use utf8;
 binmode STDOUT, ":utf8";
 $| = 1; # Don't buffer output
 
 use Koha::ILL::Requests;
-use Koha::Illbackends::Libris::Base;
+use Koha::Plugin::Com::OpenFifth::Libris;
 use C4::Context;
 
 my $dbh = C4::Context->dbh;
 
 # Get the path to, and read in, the Libris ILL config file
-my $ill_config_file = C4::Context->config('interlibrary_loans')->{'libris_config'};
-my $ill_config = LoadFile( $ill_config_file );
+my $ill_config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
 
-my $sg = Koha::Illbackends::Libris::Base::status_graph();
+my $sg = Koha::Plugin::Com::OpenFifth::Libris::status_graph();
 
 my $anon = C4::Context->preference( 'AnonymousPatron' );
 die "You need to set the AnonymousPatron syspref\n" unless $anon;
@@ -87,7 +86,7 @@ STATUS: foreach my $old_status ( keys %statuses ) {
                     'other'   => { 'stage' => 'commit' },
                     'request' => $req,
                 };
-                Koha::Illbackends::Libris::Base::close( $params );
+                Koha::Plugin::Com::OpenFifth::Libris::close( $params );
             }
         } else {
             say "NOT going to update status";

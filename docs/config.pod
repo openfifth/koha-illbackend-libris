@@ -42,24 +42,25 @@ IN_AVSL is probably the one you want to hide.
 
 (ILLHiddenRequestStatuses was added in version 20.11.00, bug 23391.)
 
-=head2 koha-conf.xml
+=head2 Plugin configuration page
 
-In this file you need to make sure you have set up a section called 
-interlibrary_loans for the ILL stuff to work at all. Inside this section, you
-need to add the following element:
+This backend is a Koha plugin (Koha 25.11 and newer). Install the .kpz, enable
+plugins (C<enable_plugins> in koha-conf.xml and the C<UseKohaPlugins> syspref),
+then go to Administration > Manage plugins > Libris > Actions > Configure and
+paste the YAML described below. The YAML is stored in the plugin data.
 
-  <yazgfs>
-    <config>
-      <interlibrary_loans>
-        ...
-        <libris_config>/path/to/config.yaml</libris_config>
-      </interlibrary_loans>
-    <config>
-  <yazgfs>
+=head3 Migrating from the old Base.pm backend
 
-=head2 config.yaml
+The old backend read the YAML from a file named by
+C<E<lt>libris_configE<gt>> in the C<interlibrary_loans> section of
+koha-conf.xml. That file can be pasted unchanged into the configuration page.
+Until something has been saved on the page, the plugin falls back to reading
+the old file, so existing sites keep working. Existing requests keep working
+because the backend is still called "Libris".
 
-A config file in YAML format that should contain the following data:
+=head2 Configuration YAML
+
+A configuration in YAML format that should contain the following data:
 
 =over 4
 

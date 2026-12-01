@@ -5,7 +5,7 @@ use Encode;
 use Getopt::Long;
 use Pod::Usage;
 use DateTime;
-use YAML::Syck;
+use YAML::XS qw( Load LoadFile );
 use Data::Dumper;
 use utf8;
 $| = 1; # Don't buffer output
@@ -14,7 +14,7 @@ use Koha::Checkouts;
 use Koha::DateUtils qw( dt_from_string );
 use Koha::ILL::Requests;
 use Koha::ILL::Request::Attributes;
-use Koha::Illbackends::Libris::Base;
+use Koha::Plugin::Com::OpenFifth::Libris;
 use Koha::Items;
 use Koha::Notice::Messages;
 use Koha::Patrons;
@@ -29,8 +29,7 @@ print "Execution started at " . DateTime->now->iso8601 . "\n" if $verbose;
 my $dbh = C4::Context->dbh;
 
 # Get the path to, and read in, the Libris ILL config file
-my $ill_config_file = C4::Context->config('interlibrary_loans')->{'libris_config'};
-my $ill_config = LoadFile( $ill_config_file );
+my $ill_config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
 my $reminders = $ill_config->{ 'reminders' };
 
 # find received inter library loans
