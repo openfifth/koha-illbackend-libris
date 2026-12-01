@@ -3,8 +3,8 @@
     <!-- Dispatch on Status -->
     <p>We encountered an error:</p>
     <ol>
-        <li>[% whole.status %]</li>
-        <li>[% whole.message %]</li>
+        <li>[% whole.status | html %]</li>
+        <li>[% whole.message | html %]</li>
     </ol>
 [% END %]
 
@@ -12,10 +12,10 @@
     <h2>Search a dummy request</h2>
     <form class="validated" method="post" action="/cgi-bin/koha/opac-illrequests.pl">
     [% INCLUDE 'csrf-token.inc' %]
-        <input type="hidden" name="stage" value="[% whole.stage %]"/>
-        <input type="hidden" name="method" value="[% whole.method %]"/>
-        <input type="hidden" name="op" value="[% whole.method %]"/>
-        <input name="backend" id="method" value="[% whole.value.other.backend %]" type="hidden"/>
+        <input type="hidden" name="stage" value="[% whole.stage | html %]"/>
+        <input type="hidden" name="method" value="[% whole.method | html %]"/>
+        <input type="hidden" name="op" value="[% whole.method | html %]"/>
+        <input name="backend" id="method" value="[% whole.value.other.backend | html %]" type="hidden"/>
         <fieldset class="rows">
             <ol>
                 <li>
@@ -27,8 +27,8 @@
                     <label class="required" for="branchcode">Pickup branch: </label>
                     <select class="required" required="required" id="branchcode" name="branchcode">
                         [% FOREACH branch IN branches %]
-                            <option value="[% branch.branchcode %]">
-                        [% branch.branchname %]
+                            <option value="[% branch.branchcode | html %]">
+                        [% branch.branchname | html %]
                             </option>
                         [% END %]
                     </select>
@@ -38,7 +38,7 @@
                     <label class="required" for="medium">Request type: </label>
                     <select class="required" required="required" id="medium" name="medium">
                         [% FOREACH medium IN media %]
-                            <option value="[% medium %]">[% medium %]</option>
+                            <option value="[% medium | html %]">[% medium | html %]</option>
                         [% END %]
                     </select>
                     <span class="required">Required</span>
@@ -66,9 +66,9 @@
             <tbody>
                 [% FOREACH candidate IN whole.value.candidates %]
                     <tr>
-                        <td>[% candidate.id %]</td>
-                        <td>[% candidate.title %]</td>
-                        <td>[% candidate.author %]</td>
+                        <td>[% candidate.id | html %]</td>
+                        <td>[% candidate.title | html %]</td>
+                        <td>[% candidate.author | html %]</td>
                         [% target = "/cgi-bin/koha/opac-illrequests.pl"
                         _ "?method=" _ whole.method
                         _ "&amp;stage=" _ whole.stage
@@ -77,7 +77,7 @@
                         _ "&amp;medium=" _ whole.value.medium
                         _ "&amp;id=" _ candidate.id %]
                         <td>
-                            <a class="btn btn-sm btn-default" href="[% target %]">Request this item</a>
+                            <a class="btn btn-sm btn-default" href="[% target | html %]">Request this item</a>
                         </td>
                     </tr>
                 [% END %]

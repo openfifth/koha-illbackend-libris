@@ -3,8 +3,8 @@
     <!-- Dispatch on Status -->
     <p>We encountered an error:</p>
     <ol>
-        <li>[% whole.status %]</li>
-        <li>[% whole.message %]</li>
+        <li>[% whole.status | html %]</li>
+        <li>[% whole.message | html %]</li>
     </ol>
 [% END %]
 
@@ -24,12 +24,12 @@
         <tbody>
             [% FOREACH illrequest_id IN whole.value.keys %]
                 <tr>
-                    <td>[% illrequest_id %]</td>
-                    <td>[% whole.value.item(illrequest_id).id %]</td>
-                    <td>[% whole.value.item(illrequest_id).title %]</td>
-                    <td>[% whole.value.item(illrequest_id).author %]</td>
-                    <td>[% whole.value.item(illrequest_id).status %]</td>
-                    <td>[% whole.value.item(illrequest_id).cost %]</td>
+                    <td>[% illrequest_id | html %]</td>
+                    <td>[% whole.value.item(illrequest_id).id | html %]</td>
+                    <td>[% whole.value.item(illrequest_id).title | html %]</td>
+                    <td>[% whole.value.item(illrequest_id).author | html %]</td>
+                    <td>[% whole.value.item(illrequest_id).status | html %]</td>
+                    <td>[% whole.value.item(illrequest_id).cost | html %]</td>
                 </tr>
             [% END %]
         </tbody>
@@ -37,7 +37,7 @@
 
 [% commitlink = here_link _ "?method=" _ whole.method "&amp;stage=" _ whole.stage %]
 <p>
-    <a href="[% commitlink %]" title="Return to overview.">Back to overview</a>
+    <a href="[% commitlink | html %]" title="Return to overview.">Back to overview</a>
 </p>
 
 [% ELSE %]
