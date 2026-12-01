@@ -1,7 +1,6 @@
 #!/usr/bin/perl
 
 use Modern::Perl;
-use YAML::XS qw( Load LoadFile );
 use Data::Dumper;
 $Data::Dumper::Sortkeys = 1;
 

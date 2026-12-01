@@ -13,34 +13,119 @@
     Libris ILL backend &rsaquo; Configuration
 </div>
 
-<div id="doc3">
-    <h3>Libris ILL backend: Configuration</h3>
+<div id="doc3" class="container-fluid">
+    <h1>Libris ILL backend: Configuration</h1>
 
-    [% IF saved %]<div class="alert alert-success">Configuration saved.</div>[% END %]
-    [% IF error %]<div class="alert alert-danger">Invalid YAML: [% error | html %]</div>[% END %]
+    [% FOREACH m IN messages %]<div class="alert alert-success">[% m | html %]</div>[% END %]
+    [% FOREACH e IN errors %]<div class="alert alert-danger">[% e | html %]</div>[% END %]
+    [% FOREACH w IN warnings %]<div class="alert alert-warning">[% w | html %]</div>[% END %]
 
-    <form method="post">
+    <form method="post" id="libris_config">
         <input type="hidden" name="class" value="[% CLASS | html %]" />
         <input type="hidden" name="method" value="[% METHOD | html %]" />
-        <input type="hidden" name="save" value="1" />
+        <input type="hidden" name="op" value="cud-save" />
         [% INCLUDE 'csrf-token.inc' %]
 
         <fieldset class="rows">
-            <legend>Libris configuration (YAML)</legend>
+            <legend>Libraries</legend>
             <p>
-                See <code>docs/config.pod</code> for all options. At minimum:
-                <code>libraries</code> (a map of sigil to <code>libris_key</code>),
-                <code>unknown_patron</code>, <code>unknown_biblio</code>,
-                <code>ill_branch</code>, <code>ill_itemtype</code>,
-                <code>ill_closed_itemtype</code>, <code>libris_borrowernumber</code>.
+                One row for each Libris sigil (case sensitive), with the API key
+                from Libris. Leave a row empty to remove it. Save to get more empty rows.
             </p>
-            <textarea name="config_yaml" rows="30" cols="80" style="font-family: monospace;">[% config_yaml | html %]</textarea>
+            <table class="table table-condensed" style="width: auto;">
+                <thead><tr><th>Sigil</th><th>Libris API key</th></tr></thead>
+                <tbody>
+                [% FOREACH l IN libraries %]
+                    <tr>
+                        <td><input type="text" name="lib_sigil" value="[% l.sigil | html %]" size="10" /></td>
+                        <td><input type="text" name="lib_key" value="[% l.libris_key | html %]" size="50" autocomplete="off" /></td>
+                    </tr>
+                [% END %]
+                </tbody>
+            </table>
+        </fieldset>
+
+        <fieldset class="rows">
+            <legend>Settings</legend>
+            <ol>
+            [% FOREACH f IN fields %]
+                <li>
+                    <label for="cfg_[% f.name | html %]">[% f.label | html %]:</label>
+                    [% IF f.type == 'itemtype' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            [% FOREACH i IN itemtypes %]<option value="[% i.itemtype | html %]"[% IF i.itemtype == f.value %] selected[% END %]>[% i.itemtype | html %] ([% i.description | html %])</option>[% END %]
+                        </select>
+                    [% ELSIF f.type == 'branch' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            [% FOREACH b IN branches %]<option value="[% b.branchcode | html %]"[% IF b.branchcode == f.value %] selected[% END %]>[% b.branchname | html %] ([% b.branchcode | html %])</option>[% END %]
+                        </select>
+                    [% ELSIF f.type == 'category' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            [% FOREACH c IN categories %]<option value="[% c.categorycode | html %]"[% IF c.categorycode == f.value %] selected[% END %]>[% c.description | html %] ([% c.categorycode | html %])</option>[% END %]
+                        </select>
+                    [% ELSIF f.type == 'notforloan' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            <option value="0"[% IF f.value == '0' %] selected[% END %]>0</option>
+                            [% FOREACH n IN notforloans %]<option value="[% n.authorised_value | html %]"[% IF n.authorised_value == f.value %] selected[% END %]>[% n.authorised_value | html %] ([% n.lib | html %])</option>[% END %]
+                        </select>
+                    [% ELSIF f.type == 'bool' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            <option value="1"[% IF f.value == '1' %] selected[% END %]>Yes</option>
+                            <option value="0"[% IF f.value == '0' %] selected[% END %]>No</option>
+                        </select>
+                    [% ELSIF f.type == 'choice' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            [% FOREACH o IN f.options %]<option value="[% o | html %]"[% IF o == f.value %] selected[% END %]>[% o | html %]</option>[% END %]
+                        </select>
+                    [% ELSE %]
+                        <input type="text" name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]" value="[% f.value | html %]" size="[% f.type == 'int' ? 8 : 40 %]" />
+                    [% END %]
+                    <div class="hint">[% f.help | html %]</div>
+                </li>
+            [% END %]
+            </ol>
+        </fieldset>
+
+        <fieldset class="rows">
+            <legend>Advanced (JSON)</legend>
+            <p>
+                <code>subfields_for_942</code> (e.g. <code>{"n": 1}</code>) and
+                <code>reminders</code>. See <code>docs/config.pod</code>.
+            </p>
+            <textarea name="advanced" rows="12" cols="70" style="font-family: monospace;">[% advanced | html %]</textarea>
         </fieldset>
 
         <fieldset class="action">
             <input type="submit" class="btn btn-primary" value="Save configuration" />
         </fieldset>
     </form>
+
+    <h2>Migration</h2>
+    <form method="post" style="display:inline">
+        <input type="hidden" name="class" value="[% CLASS | html %]" />
+        <input type="hidden" name="method" value="[% METHOD | html %]" />
+        <input type="hidden" name="op" value="cud-import-legacy" />
+        [% INCLUDE 'csrf-token.inc' %]
+        <input type="submit" class="btn btn-default" value="Import legacy backend configuration (koha-conf.xml YAML file)" />
+    </form>
+    <form method="post" style="display:inline">
+        <input type="hidden" name="class" value="[% CLASS | html %]" />
+        <input type="hidden" name="method" value="[% METHOD | html %]" />
+        <input type="hidden" name="op" value="cud-import-bm" />
+        [% INCLUDE 'csrf-token.inc' %]
+        <input type="submit" class="btn btn-default" value="Import bm_librisill plugin settings" />
+    </form>
+    <p class="hint">
+        Imports replace the saved configuration for the keys they provide. To bring
+        in-flight requests from bm_librisill, run
+        <code>tools/migrate_from_bm_librisill.pl</code> (see <code>docs/migration.pod</code>).
+    </p>
 </div>
 
 [% INCLUDE 'intranet-bottom.inc' %]

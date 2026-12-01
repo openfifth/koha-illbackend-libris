@@ -46,21 +46,28 @@ IN_AVSL is probably the one you want to hide.
 
 This backend is a Koha plugin (Koha 25.11 and newer). Install the .kpz, enable
 plugins (C<enable_plugins> in koha-conf.xml and the C<UseKohaPlugins> syspref),
-then go to Administration > Manage plugins > Libris > Actions > Configure and
-paste the YAML described below. The YAML is stored in the plugin data.
+then go to Administration > Manage plugins > Libris > Actions > Configure.
 
-=head3 Migrating from the old Base.pm backend
+The page has a table of libraries (sigil and Libris API key), a form field for
+each setting described below, and a JSON box for the two structured settings,
+B<subfields_for_942> and B<reminders>. Settings left empty are "not set", which
+is not always the same as 0. The settings are stored as JSON in the plugin
+data. There is also one setting that only the plugin has:
 
-The old backend read the YAML from a file named by
-C<E<lt>libris_configE<gt>> in the C<interlibrary_loans> section of
-koha-conf.xml. That file can be pasted unchanged into the configuration page.
-Until something has been saved on the page, the plugin falls back to reading
-the old file, so existing sites keep working. Existing requests keep working
-because the backend is still called "Libris".
+=over 4
 
-=head2 Configuration YAML
+=item * B<libris_api_url> - Base URL of the Libris ILL API, if it should not be
+the production one (for example for a test system).
 
-A configuration in YAML format that should contain the following data:
+=back
+
+See F<docs/migration.pod> for the import buttons and moving from the old backend.
+The descriptions below use the setting names of the old YAML file, which are the
+same as the names on the page.
+
+=head2 Settings
+
+The configuration contains the following data:
 
 =over 4
 

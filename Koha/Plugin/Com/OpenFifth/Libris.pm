@@ -20,13 +20,16 @@ package Koha::Plugin::Com::OpenFifth::Libris;
 use Modern::Perl;
 use base qw(Koha::Plugins::Base);
 use DateTime;
-use JSON qw( decode_json );
-use YAML::XS qw( Load LoadFile );
+use JSON qw( decode_json encode_json );
 use LWP::UserAgent;
 use LWP::Simple;
 use HTTP::Request;
 use Data::Dumper;
 use File::Basename qw( dirname );
+use Koha::AuthorisedValues;
+use Koha::ItemTypes;
+use Koha::Libraries;
+use Koha::Patron::Categories;
 
 use C4::Biblio qw( AddBiblio ModBiblio DelBiblio );
 use C4::Context;
@@ -38,10 +41,16 @@ use Koha::ILL::Request::Attribute;
 use Koha::Patrons;
 use Koha::Item;
 use Koha::Items;
+use Koha::Holds;
+use Koha::ILL::Request;
+use Koha::ILL::Requests;
 use utf8;
 require Koha::SearchEngine::Search;
 
 our $VERSION = '1.0.0';
+
+# Settings that are too structured for a simple form field; edited as JSON
+our @ADVANCED_KEYS = qw( subfields_for_942 reminders );
 
 our $metadata = {
     # NOTE: 'name' must match the backend name stored in illrequests.backend
@@ -155,11 +164,17 @@ sub new {
 
 =cut
 
-sub install   { return 1; }
 sub uninstall { return 1; }
+
+sub install {
+    my ( $self, $args ) = @_;
+    warn "Libris ILL backend: $_\n" for @{ $self->environment_warnings };
+    return 1;
+}
 
 sub upgrade {
     my ( $self, $args ) = @_;
+    warn "Libris ILL backend: $_\n" for @{ $self->environment_warnings };
     my $dt = dt_from_string();
     $self->store_data( { last_upgraded => $dt->ymd('-') . ' ' . $dt->hms(':') } );
     return 1;
@@ -167,8 +182,10 @@ sub upgrade {
 
 =head3 configure
 
-Plugin configuration page. The configuration is a YAML document (see
-F<docs/config.pod>), stored in the plugin data under the key C<config_yaml>.
+Plugin configuration page. The settings are edited as form fields (see
+C<config_fields>) and stored as JSON in the plugin data under the key
+C<config>. The same page can import the settings of the legacy backend and of
+the C<bm_librisill> plugin, and warns about leftovers of either.
 
 =cut
 
@@ -176,25 +193,248 @@ sub configure {
     my ( $self, $args ) = @_;
     my $cgi = $self->{'cgi'};
 
-    my $template = $self->get_template( { file => 'configure.tt' } );
-    my $error;
+    my $op = $cgi->param('op') // '';
+    my ( @messages, @errors );
 
-    if ( $cgi->param('save') ) {
-        my $yaml = $cgi->param('config_yaml') // '';
-        my $parsed = eval { _parse_yaml($yaml) };
-        if ( $@ || ref $parsed ne 'HASH' ) {
-            $error = $@ || 'The configuration must be a YAML mapping';
-            $template->param( config_yaml => $yaml );
+    if ( $op eq 'cud-save' ) {
+        my $config = $self->_config_from_cgi($cgi);
+        if ( my $err = $config->{_error} ) {
+            push @errors, $err;
         } else {
-            $self->store_data( { config_yaml => $yaml } );
-            $template->param( saved => 1, config_yaml => $yaml );
+            $self->save_config($config);
+            push @messages, 'Configuration saved.';
         }
-    } else {
-        $template->param( config_yaml => $self->retrieve_data('config_yaml') // '' );
+    } elsif ( $op eq 'cud-import-legacy' ) {
+        my $config = eval { $self->import_legacy_config };
+        push @errors, "Could not import the legacy configuration: $@" if $@ || !$config;
+        push @messages, 'Imported and saved the settings from the legacy backend configuration file. Review the values below.' if $config;
+    } elsif ( $op eq 'cud-import-bm' ) {
+        my $config = eval { $self->import_bm_config };
+        push @errors, "Could not import from the bm_librisill plugin: $@" if $@ || !$config;
+        push @messages, 'Imported and saved the settings from the bm_librisill plugin. Review the values below.' if $config;
     }
 
-    $template->param( error => $error );
+    my $config = $self->get_config;
+
+    my $template = $self->get_template( { file => 'configure.tt' } );
+    my @fields   = map { +{ %$_, value => $self->_field_value( $_, $config ) } } @{ $self->config_fields };
+    my @libs     = map { +{ sigil => $_, libris_key => $config->{libraries}{$_}{libris_key} } }
+        sort keys %{ $config->{libraries} || {} };
+    push @libs, { sigil => '', libris_key => '' } for 1 .. 2;
+
+    $template->param(
+        fields      => \@fields,
+        libraries   => \@libs,
+        advanced    => encode_json_pretty( { map { $_ => $config->{$_} } grep { defined $config->{$_} } @ADVANCED_KEYS } ),
+        messages    => \@messages,
+        errors      => \@errors,
+        warnings    => $self->environment_warnings,
+        itemtypes   => scalar Koha::ItemTypes->search( {}, { order_by => 'itemtype' } ),
+        branches    => scalar Koha::Libraries->search( {}, { order_by => 'branchcode' } ),
+        categories  => scalar Koha::Patron::Categories->search( {}, { order_by => 'categorycode' } ),
+        notforloans => [ Koha::AuthorisedValues->search( { category => 'NOT_LOAN' } )->as_list ],
+    );
     $self->output_html( $template->output() );
+}
+
+=head3 config_fields
+
+Returns the list of simple settings shown on the configuration page. Each is a
+hashref with C<name>, C<type> (text, int, bool, itemtype, branch, category,
+notforloan, choice, list), C<label> and C<help>.
+
+=cut
+
+sub config_fields {
+    return [
+        { name => 'ill_branch',            type => 'branch',   label => 'ILL branch',                  help => 'Library that data about partner libraries is tied to.' },
+        { name => 'ill_itemtype',          type => 'itemtype', label => 'ILL item type',               help => 'Item type for items created for ILL documents.' },
+        { name => 'ill_closed_itemtype',   type => 'itemtype', label => 'Closed ILL item type',        help => 'Item type used when an ILL is done. Use the same as the ILL item type to not differentiate.' },
+        { name => 'ill_callnumber',        type => 'text',     label => 'Call number',                 help => 'Call number added to all items created by ILL.' },
+        { name => 'ill_notforloan',        type => 'notforloan', label => 'Not for loan status',       help => 'Must exist in the NOT_LOAN authorised value category. Default 0.' },
+        { name => 'unknown_patron',        type => 'int',      label => 'Unknown patron (borrowernumber)', help => 'Dummy patron used when a real patron can not be found.' },
+        { name => 'unknown_biblio',        type => 'int',      label => 'Unknown biblio (biblionumber)',   help => 'Dummy record used when a real record can not be found.' },
+        { name => 'libris_borrowernumber', type => 'int',      label => 'Libris patron (borrowernumber)',  help => 'Patron that automatic ILL comments are added as.' },
+        { name => 'partner_code',          type => 'category', label => 'Partner library category',    help => 'Patron category that lending libraries are added to.' },
+        { name => 'update_library_data',   type => 'bool',     label => 'Update library data',         help => 'Update saved partner library patrons when data is fetched again.' },
+        { name => 'close_article_request_on_receive', type => 'bool', label => 'Close article requests on receive', help => 'Close (delete record and item, anonymise request) immediately when an article/copy is received.' },
+        { name => 'delete_article_request_on_close',  type => 'bool', label => 'Delete article requests on close',  help => 'Delete the whole request when a Kopia request is closed. Irreversible.' },
+        { name => 'patron_id_field',       type => 'text',     label => 'Patron identifier field',     help => 'Borrower field matched against the Libris user_id (default: cardnumber).' },
+        { name => 'patron_id_field_alt',   type => 'text',     label => 'Alternative patron field',    help => 'Checked if no patron is found with the main field.' },
+        { name => 'patron_id_attributes',  type => 'list',     label => 'Patron identifier attributes', help => 'Comma separated extended patron attribute codes to also look in.' },
+        { name => 'item_level_holds',      type => 'bool',     label => 'Item level holds',            help => 'Place holds on the item rather than the record.' },
+        { name => 'item_homebranch_equals_ill_branch', type => 'bool', label => 'Item homebranch is the ILL branch', help => 'Otherwise the patron\'s library is used.' },
+        { name => 'recordid_limit',        type => 'int',      label => 'Record ID limit',             help => 'Die if more than this many copies of a record already exist (default 100).' },
+        { name => 'date_due_period',       type => 'choice',   label => 'Due date source',             help => 'Which Libris loan period becomes the due date.', options => [ 'due_date_guar', 'due_date_max' ] },
+        { name => 'libris_api_url',        type => 'text',     label => 'Libris API URL (optional)',   help => 'Override the Libris ILL API base URL, e.g. for testing.' },
+    ];
+}
+
+sub _field_value {
+    my ( $self, $field, $config ) = @_;
+    my $v = $config->{ $field->{name} };
+    return '' unless defined $v;
+    return join( ', ', @$v ) if ref $v eq 'ARRAY';
+    return $v;
+}
+
+# Build a config hash from the submitted form. Empty values are left out, so
+# that "not set" and "set" can be told apart by the code (it uses `defined`).
+sub _config_from_cgi {
+    my ( $self, $cgi ) = @_;
+    my $config = {};
+
+    foreach my $f ( @{ $self->config_fields } ) {
+        my $v = $cgi->param( 'cfg_' . $f->{name} );
+        next unless defined $v && $v ne '';
+        $v =~ s/^\s+|\s+$//g;
+        if ( $f->{type} eq 'list' ) {
+            $config->{ $f->{name} } = [ grep { $_ ne '' } map { s/^\s+|\s+$//gr } split /,/, $v ];
+        } elsif ( $f->{type} eq 'int' || $f->{type} eq 'bool' ) {
+            return { _error => "$f->{label} must be a number" } unless $v =~ /^\d+$/;
+            $config->{ $f->{name} } = $v + 0;
+        } else {
+            $config->{ $f->{name} } = $v;
+        }
+    }
+
+    my @sigils = $cgi->multi_param('lib_sigil');
+    my @keys   = $cgi->multi_param('lib_key');
+    foreach my $i ( 0 .. $#sigils ) {
+        my ( $sigil, $key ) = ( $sigils[$i] // '', $keys[$i] // '' );
+        $sigil =~ s/^\s+|\s+$//g;
+        $key   =~ s/^\s+|\s+$//g;
+        next if $sigil eq '' && $key eq '';
+        return { _error => 'Every library needs both a sigil and a Libris API key' } if $sigil eq '' || $key eq '';
+        $config->{libraries}{$sigil} = { libris_key => $key };
+    }
+    return { _error => 'At least one library (sigil and key) is required' } unless $config->{libraries};
+
+    my $adv = $cgi->param('advanced');
+    if ( defined $adv && $adv =~ /\S/ ) {
+        my $parsed = eval { decode_json( _to_bytes($adv) ) };
+        return { _error => "Advanced options are not valid JSON: $@" } if $@ || ref $parsed ne 'HASH';
+        foreach my $k (@ADVANCED_KEYS) { $config->{$k} = $parsed->{$k} if defined $parsed->{$k} }
+    }
+    return $config;
+}
+
+sub _to_bytes { my ($s) = @_; utf8::encode($s) if utf8::is_utf8($s); return $s }
+
+sub encode_json_pretty { return JSON->new->canonical->pretty->encode( $_[0] ) }
+
+=head3 get_config
+
+  my $config = $plugin->get_config;
+
+The configuration saved on the configuration page, as a hashref (empty if
+nothing has been saved).
+
+=head3 save_config
+
+=cut
+
+sub get_config {
+    my ($self) = @_;
+    my $json = $self->retrieve_data('config');
+    return {} unless $json;
+    return decode_json( _to_bytes($json) );
+}
+
+sub save_config {
+    my ( $self, $config ) = @_;
+    $self->store_data( { config => JSON->new->canonical->encode($config) } );
+    return $config;
+}
+
+=head3 import_legacy_config
+
+Reads the YAML file named by C<interlibrary_loans/libris_config> in koha-conf.xml
+(the configuration of the old Base.pm backend) and saves it as the plugin
+configuration. This is the only place YAML is used.
+
+=cut
+
+sub import_legacy_config {
+    my ($self) = @_;
+    my $file = _legacy_config_file() or die "No libris_config in koha-conf.xml\n";
+    require YAML::XS;
+    my $config = YAML::XS::LoadFile($file);
+    die "$file is not a YAML mapping\n" unless ref $config eq 'HASH';
+    return $self->save_config($config);
+}
+
+sub _legacy_config_file {
+    my $ill = C4::Context->config('interlibrary_loans');
+    return ref $ill eq 'HASH' ? $ill->{libris_config} : undef;
+}
+
+=head3 import_bm_config
+
+Copies the settings of the C<bm_librisill> plugin (API keys, item type and not
+for loan status) into this plugin's configuration, without overwriting values
+that are already set here.
+
+=cut
+
+sub import_bm_config {
+    my ($self) = @_;
+    my $bm = _bm_plugin_data() or die "The bm_librisill plugin has no saved configuration\n";
+    my $config = $self->get_config;
+
+    if ( $bm->{apikeys} ) {
+        require YAML::XS;
+        my $keys = YAML::XS::Load( _to_bytes( $bm->{apikeys} ) );
+        foreach my $sigil ( keys %$keys ) {
+            $config->{libraries}{$sigil}{libris_key} //= $keys->{$sigil};
+        }
+    }
+    $config->{ill_itemtype}   //= $bm->{itemtype}   if $bm->{itemtype};
+    $config->{ill_notforloan} //= $bm->{notforloan} if defined $bm->{notforloan} && $bm->{notforloan} ne '';
+    $config->{ill_callnumber} //= 'FJÄRRLÅN';    # hardcoded by bm_librisill
+    return $self->save_config($config);
+}
+
+sub _bm_plugin_data {
+    my $class = 'Koha::Plugin::Com::BM::BM_librisill';
+    my $dbh   = C4::Context->dbh;
+    my $rows  = $dbh->selectall_arrayref(
+        'SELECT plugin_key, plugin_value FROM plugin_data WHERE plugin_class = ?', undef, $class );
+    return unless $rows && @$rows;
+    return { map { $_->[0] => $_->[1] } @$rows };
+}
+
+=head3 environment_warnings
+
+Returns a list of strings describing leftovers that should be cleaned up: the
+old Base.pm backend, its koha-conf setting, and the bm_librisill plugin.
+
+=cut
+
+sub environment_warnings {
+    my ($self) = @_;
+    my @warnings;
+
+    my $ill = C4::Context->config('interlibrary_loans');
+    my $dir = ref $ill eq 'HASH' ? $ill->{backend_directory} : undef;
+    if ( $dir && -e "$dir/Libris/Base.pm" ) {
+        push @warnings,
+            "The old Libris backend is still installed in $dir/Libris. This plugin takes precedence over it, "
+            . "but it should be removed (together with any cron jobs that run its scripts), so the two can not be mixed up.";
+    }
+    if ( _legacy_config_file() ) {
+        push @warnings,
+            "koha-conf.xml still has interlibrary_loans/libris_config (" . _legacy_config_file() . "). "
+            . ( $self->retrieve_data('config')
+            ? 'It is ignored now that the plugin is configured, and can be removed.'
+            : 'It is used until you save a configuration here. Use "Import legacy configuration" to copy it.' );
+    }
+    if ( _bm_plugin_data() ) {
+        push @warnings,
+            "The bm_librisill plugin is installed. It imports and answers the same Libris requests. "
+            . "Migrate with tools/migrate_from_bm_librisill.pl, then disable the plugin.";
+    }
+    return \@warnings;
 }
 
 =head3 ill_backend
@@ -225,21 +465,263 @@ from the old backend.
 
 sub load_config {
     my $plugin = __PACKAGE__->new( { enable_plugins => 1 } );
-    my $yaml   = $plugin ? $plugin->retrieve_data('config_yaml') : undef;
-    return _parse_yaml($yaml) if $yaml;
+    my $config = $plugin ? $plugin->get_config : {};
+    return $config if %$config;
 
-    my $legacy = C4::Context->config('interlibrary_loans');
-    if ( ref $legacy eq 'HASH' && $legacy->{'libris_config'} ) {
-        return LoadFile( $legacy->{'libris_config'} );
+    if ( my $file = _legacy_config_file() ) {
+        require YAML::XS;
+        return YAML::XS::LoadFile($file);
     }
     die "No Libris configuration found. Configure the plugin first.\n";
 }
 
-# YAML::XS wants UTF-8 encoded bytes, not a decoded character string
-sub _parse_yaml {
-    my ($yaml) = @_;
-    utf8::encode($yaml) if utf8::is_utf8($yaml);
-    return Load($yaml);
+=head3 api_base_url
+
+The Libris ILL API base URL, overridable with C<libris_api_url> in the config.
+
+=cut
+
+sub api_base_url {
+    my ($config) = @_;
+    return ( $config && $config->{libris_api_url} ) || 'https://iller.libris.kb.se/librisfjarrlan/api';
+}
+
+
+=head2 Request data helpers
+
+=head3 insert_or_update_attributes
+
+  insert_or_update_attributes( $illrequest, $libris_request_hashref );
+
+Saves the data of a request from the Libris API as ILL request attributes
+(flattening recipients, receiving_library and end_user), adding the aliases
+Koha's ILL table expects, and removing attributes that are no longer present.
+
+=cut
+
+# Special treatment for some metadata elements, to make them show up in the main ILL table
+# Libris metadata elements on the left, Koha ILL metadata elements on the right
+my %metadata_map = (
+    'media_type' => 'type',
+    'title_of_article' => 'article_title',
+    'volume_designation' => 'volume',
+);
+
+sub insert_or_update_attributes {
+    my $illrequest = shift;
+    my $req = shift;
+
+    my %existing = ();
+
+    my $a = $illrequest->extended_attributes;
+    while (my $attr = $a->next) {
+    $existing{$attr->type} = 0;
+    }
+
+    foreach my $attr ( keys %{ $req } ) {
+    if ( $attr eq 'recipients' ) {
+        my @recipients = @{ $req->{ 'recipients' } };
+        my $recip_count = 1;
+        foreach my $recip ( @recipients ) {
+        foreach my $key ( keys %{ $recip } ) {
+            $existing{$attr . "_$recip_count" . "_$key"} = 1;
+            insert_or_update_attribute(
+            $illrequest,
+            $attr . "_$recip_count" . "_$key",
+            $recip->{ $key });
+        }
+        $recip_count++;
+        }
+            # receiving_library and end_user are hashes, so we need to flatten them out
+    } elsif ( $attr eq 'receiving_library' || $attr eq 'end_user' ) {
+        my $end_user = $req->{ $attr };
+        foreach my $data ( keys %{ $end_user } ) {
+        $existing{$attr . "_$data"} = 1;
+        insert_or_update_attribute(
+            $illrequest,
+            $attr . "_$data",
+            $req->{ $attr }->{ $data });
+        }
+    } else {
+        # Add lf_number (Libris ILL request ID) at the end of the title. This is a workaround while we wait for
+        # Koha Bug 21834 - Display illrequests.orderid in the table of ILL requests
+        if ( $attr eq 'title' ) {
+        $illrequest->{ 'title' } .= ' [' . $req->{ 'lf_number' } . ']';
+        }
+        $existing{$attr} = 1;
+        insert_or_update_attribute(
+        $illrequest,
+        $attr,
+        $req->{ $attr });
+    }
+    # Special treatment for some metadata elements, to make them show up in the main ILL table
+    # Only add if we have a mapping from the Libris metadata
+    if ( defined $metadata_map{ $attr } ) {
+        $existing{$metadata_map{ $attr }} = 1;
+        insert_or_update_attribute(
+        $illrequest,
+        $metadata_map{ $attr },
+        $req->{ $attr });
+    }
+    }
+
+    foreach my $attr (keys %existing) {
+    if (!$existing{$attr}) {
+        insert_or_update_attribute($illrequest, $attr, undef);
+    }
+    }
+}
+
+sub insert_or_update_attribute {
+    my ($illrequest, $attribute, $value) = @_;
+
+
+    my $existing = $illrequest->extended_attributes->find(
+    {
+        illrequest_id => $illrequest->illrequest_id,
+        type => $attribute
+    });
+
+    if (defined $existing) {
+    if (!defined $value) {
+        $existing->delete;
+    } else {
+        $existing->value($value)->store;
+    }
+    } else {
+    if (!defined $value) {
+    } else {
+        Koha::ILL::Request::Attribute->new(
+        {
+            illrequest_id => $illrequest->illrequest_id,
+            type => $attribute,
+            value => $value
+        })->store;
+    }
+    }
+}
+
+
+=head3 fetch_request
+
+  my $req = fetch_request( $config, $sigil, $orderid );
+
+Fetches one request from the Libris API as the library with the given sigil.
+Returns undef (without dying or exiting) if it can not be found.
+
+=cut
+
+sub fetch_request {
+    my ( $config, $sigil, $orderid ) = @_;
+    my $key = $config->{libraries}{$sigil}{libris_key} or return;
+    my %c = ( %$config, libris_sigil => $sigil, libris_key => $key );
+    my $data = eval { get_data( \%c, "illrequests/__sigil__/$orderid" ) };
+    return unless $data && $data->{count};
+    return $data->{ill_requests}->[0];
+}
+
+=head2 Migration from bm_librisill
+
+=head3 migrate_from_bm
+
+  my $report = migrate_from_bm( $config, { dry_run => 1 } );
+
+The C<bm_librisill> plugin keeps no requests in Koha's ILL module: each
+borrowed item is just a biblio and an item (item type from its configuration,
+Libris order number in the non-public item note and in 887$a) plus a hold.
+This finds those items, looks each order up in Libris with the configured
+sigils, and creates a Libris ILL request attached to the existing biblio and
+item, so the item continues its life in the ILL module. Items already linked to
+a request are skipped. The item type is changed to C<ill_itemtype>.
+
+Returns a list of hashrefs C<{ orderid, itemnumber, result, detail }>, where
+C<result> is one of C<migrated>, C<would_migrate>, C<skipped> or C<not_found>.
+
+=cut
+
+sub migrate_from_bm {
+    my ( $config, $opts ) = @_;
+    $opts ||= {};
+
+    my $bm       = _bm_plugin_data() || {};
+    my $itemtype = $bm->{itemtype} || $config->{ill_itemtype}
+        or die "No item type known for the bm_librisill items\n";
+
+    my $items = Koha::Items->search( { itype => $itemtype, itemnotes_nonpublic => { '!=' => undef } } );
+    my @report;
+
+    while ( my $item = $items->next ) {
+        my $orderid = $item->itemnotes_nonpublic;
+        $orderid =~ s/^\s+|\s+$//g;
+        my $row = { orderid => $orderid, itemnumber => $item->itemnumber };
+        push @report, $row;
+
+        if ( Koha::ILL::Requests->find( { orderid => $orderid } ) ) {
+            @$row{qw(result detail)} = ( 'skipped', 'a request with this order number already exists' );
+            next;
+        }
+
+        my ( $req, $sigil );
+        foreach my $s ( sort keys %{ $config->{libraries} || {} } ) {
+            $req = fetch_request( $config, $s, $orderid ) and ( $sigil = $s, last );
+        }
+        unless ($req) {
+            @$row{qw(result detail)} = ( 'not_found', 'not found in Libris for any configured sigil' );
+            next;
+        }
+
+        # Who is it for? An existing checkout or hold first, then Libris' user_id
+        my $borrowernumber;
+        if ( my $checkout = $item->checkout ) { $borrowernumber = $checkout->borrowernumber }
+        elsif ( my $hold = Koha::Holds->search( { biblionumber => $item->biblionumber } )->next ) {
+            $borrowernumber = $hold->borrowernumber;
+        }
+        my $borrower = $borrowernumber ? Koha::Patrons->find($borrowernumber) : undef;
+        if ( !$borrower && $req->{user_id} ) {
+            ( my $uid = $req->{user_id} ) =~ s/ //g;
+            $borrower = userid2borrower($uid);
+        }
+        $borrower ||= Koha::Patrons->find( $config->{unknown_patron} );
+        unless ($borrower) {
+            @$row{qw(result detail)} = ( 'skipped', 'no patron found and no unknown_patron configured' );
+            next;
+        }
+
+        my $status = 'IN_' . translate_status( $req->{status} );
+        $row->{detail} = "sigil $sigil, status $status, patron " . $borrower->borrowernumber;
+
+        if ( $opts->{dry_run} ) {
+            $row->{result} = 'would_migrate';
+            next;
+        }
+
+        my $illrequest = Koha::ILL::Request->new;
+        $illrequest->load_backend('Libris');
+        $illrequest->backend_create(
+            {
+                orderid        => $req->{lf_number},
+                borrowernumber => $borrower->borrowernumber,
+                biblio_id      => $item->biblionumber,
+                branchcode     => $borrower->branchcode,
+                status         => $status,
+                placed         => '',
+                replied        => '',
+                completed      => '',
+                medium         => $req->{media_type},
+                accessurl      => '',
+                cost           => '',
+                notesopac      => '',
+                notesstaff     => '',
+                backend        => 'Libris',
+                stage          => 'from_api',
+            }
+        );
+        insert_or_update_attributes( $illrequest, $req );
+        $item->itype( $config->{ill_itemtype} )->store
+            if $config->{ill_itemtype} && $item->itype ne $config->{ill_itemtype};
+        $row->{result} = 'migrated';
+    }
+    return @report;
 }
 
 =head2 ILL backend methods
@@ -1313,7 +1795,7 @@ sub get_data {
 
     my ( $ill_config, $fragment ) = @_;
 
-    my $base_url  = 'https://iller.libris.kb.se/librisfjarrlan/api';
+    my $base_url  = api_base_url($ill_config);
     my $sigil     = $ill_config->{ 'libris_sigil' };
     my $libriskey = $ill_config->{ 'libris_key' };
 
@@ -1709,10 +2191,9 @@ sub _update_libris {
     $ua->agent("Koha ILL");
 
     # Create a request
-    my $url = "https://iller.libris.kb.se/librisfjarrlan/api/illrequests/$sigil/$orderid";
+    my $url = api_base_url($ill_config) . "/illrequests/$sigil/$orderid";
     warn "POSTing to $url";
     my $req = HTTP::Request->new( 'POST', $url );
-    warn "*** libris_key: " . $ill_config->{ 'libris_key' };
     $req->header( 'api-key' => $ill_config->{ 'libris_key' } );
     $req->header( 'Content-Type' => 'application/x-www-form-urlencoded' );
     $req->content( "action=$action&timestamp=$timestamp$extra_content" );
@@ -1752,7 +2233,7 @@ sub _get_data_from_libris {
 
     my ( $ill_config, $fragment ) = @_;
 
-    my $base_url  = 'https://iller.libris.kb.se/librisfjarrlan/api';
+    my $base_url  = api_base_url($ill_config);
     my $sigil     = $ill_config->{ 'libris_sigil' };
     my $libriskey = $ill_config->{ 'libris_key' };
 

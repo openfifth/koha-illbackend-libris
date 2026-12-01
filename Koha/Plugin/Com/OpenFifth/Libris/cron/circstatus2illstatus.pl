@@ -13,7 +13,6 @@ try {
 };
 
 use Modern::Perl;
-use YAML::XS qw( Load LoadFile );
 use Data::Dumper;
 use utf8;
 binmode STDOUT, ":utf8";

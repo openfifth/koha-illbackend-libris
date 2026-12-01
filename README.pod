@@ -19,8 +19,9 @@ Open Fifth ILL backend plugins. It requires Koha 25.11 or newer. For older
 versions of Koha, use the legacy C<master> branch (and C<fix-enqueue> where
 needed).
 
-Install the .kpz from the Koha plugin manager and configure it there. See
-F<docs/config.pod>. Build a .kpz (tests and docs excluded) with:
+Install the .kpz from the Koha plugin manager and configure it there (a form,
+no config file). See F<docs/config.pod>. Moving from the old backend or from the
+C<bm_librisill> plugin is described in F<docs/migration.pod>. Build a .kpz (tests and docs excluded) with:
 
   zip -r koha-illbackend-libris-<version>.kpz Koha/
 

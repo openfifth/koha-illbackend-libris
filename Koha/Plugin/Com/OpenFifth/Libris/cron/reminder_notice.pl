@@ -5,7 +5,6 @@ use Encode;
 use Getopt::Long;
 use Pod::Usage;
 use DateTime;
-use YAML::XS qw( Load LoadFile );
 use Data::Dumper;
 use utf8;
 $| = 1; # Don't buffer output

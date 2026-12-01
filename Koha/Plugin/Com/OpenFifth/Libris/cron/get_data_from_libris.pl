@@ -27,7 +27,6 @@ try {
 use LWP;
 use LWP::UserAgent;
 use JSON qw( decode_json );
-use YAML::XS qw( Load LoadFile );
 use Scalar::Util qw( reftype );
 use Getopt::Long;
 use Data::Dumper;
@@ -47,14 +46,6 @@ use Koha::ILL::Requests;
 use Koha::ILL::Request::Config;
 use Koha::Plugin::Com::OpenFifth::Libris;
 
-# Special treatment for some metadata elements, to make them show up in the main ILL table
-# Libris metadata elements on the left, Koha ILL metadata elements on the right
-my %metadata_map = (
-    'media_type' => 'type',
-    'title_of_article' => 'article_title', # FIXME Base.pm, line 1412
-    'volume_designation' => 'volume',
-);
-
 # Get options
 my ( $libris_sigil, $mode, $start_date, $end_date, $limit, $refresh, $refresh_all, $verbose, $debug, $test ) = get_options();
 
@@ -73,7 +64,7 @@ if ( $libris_sigil ) {
     # Check for a complete ILL config 
     foreach my $key ( qw( libris_sigil libris_key unknown_patron unknown_biblio ) ) {
         unless ( $ill_config->{ $key } ) {
-            die "You need to define '$key' in the YAML config-file! See 'docs/config.pod' for details.\n"
+            die "You need to define '$key' in the Libris plugin configuration! See 'docs/config.pod' for details.\n"
         }
     }
 
@@ -294,7 +285,7 @@ REQUEST: foreach my $req ( @{ $data->{'ill_requests'} } ) {
         $old_illrequest->store;
         say "Connected to biblionumber=$biblionumber";
         # Update the attributes
-        insert_or_update_attributes($old_illrequest, $req);
+        Koha::Plugin::Com::OpenFifth::Libris::insert_or_update_attributes($old_illrequest, $req);
         # Check if there is a reserve, if not add one (only for Inlån and loans, not copies)
         if ( ( $is_inlan && $is_inlan == 1 ) && $req->{'media_type'} eq 'Lån' ) {
             my $res = Koha::Holds->find({ borrowernumber => $borrower->borrowernumber, biblionumber => $biblionumber });
@@ -356,7 +347,7 @@ REQUEST: foreach my $req ( @{ $data->{'ill_requests'} } ) {
         say Dumper $backend_result; # FIXME Check for no errors
         say "Created new request with illrequest_id = " . $illrequest->illrequest_id if $verbose;
         # Add attributes
-        insert_or_update_attributes($illrequest, $req);
+        Koha::Plugin::Com::OpenFifth::Libris::insert_or_update_attributes($illrequest, $req);
         # Add a hold, but only for Inlån and for loans, not copies
         if ( $is_inlan && $is_inlan == 1 && $req->{'media_type'} eq 'Lån' ) {
             my $reserve_id;
@@ -382,106 +373,6 @@ REQUEST: foreach my $req ( @{ $data->{'ill_requests'} } ) {
         }
     }
 
-}
-
-sub insert_or_update_attributes {
-    my $illrequest = shift;
-    my $req = shift;
-
-    my %existing = ();
-
-    say "DEBUG: insert_or_update_attributes " . $req->{ 'lf_number' } if $debug;
-
-    my $a = $illrequest->extended_attributes;
-    while (my $attr = $a->next) {
-	$existing{$attr->type} = 0;
-    }
-
-    foreach my $attr ( keys %{ $req } ) {
-	if ( $attr eq 'recipients' ) {
-	    my @recipients = @{ $req->{ 'recipients' } };
-	    my $recip_count = 1;
-	    foreach my $recip ( @recipients ) {
-		foreach my $key ( keys %{ $recip } ) {
-		    $existing{$attr . "_$recip_count" . "_$key"} = 1;
-		    insert_or_update_attribute(
-			$illrequest,
-			$attr . "_$recip_count" . "_$key",
-			$recip->{ $key });
-		}
-		$recip_count++;
-	    }
-            # receiving_library and end_user are hashes, so we need to flatten them out
-	} elsif ( $attr eq 'receiving_library' || $attr eq 'end_user' ) {
-	    my $end_user = $req->{ $attr };
-	    foreach my $data ( keys %{ $end_user } ) {
-		$existing{$attr . "_$data"} = 1;
-		insert_or_update_attribute(
-		    $illrequest,
-		    $attr . "_$data",
-		    $req->{ $attr }->{ $data });
-	    }
-	} else {
-	    # Add lf_number (Libris ILL request ID) at the end of the title. This is a workaround while we wait for
-	    # Koha Bug 21834 - Display illrequests.orderid in the table of ILL requests
-	    if ( $attr eq 'title' ) {
-		$illrequest->{ 'title' } .= ' [' . $req->{ 'lf_number' } . ']';
-	    }
-	    $existing{$attr} = 1;
-	    insert_or_update_attribute(
-		$illrequest,
-		$attr,
-		$req->{ $attr });
-	}
-	# Special treatment for some metadata elements, to make them show up in the main ILL table
-	# Only add if we have a mapping from the Libris metadata
-	if ( defined $metadata_map{ $attr } ) {
-	    $existing{$metadata_map{ $attr }} = 1;
-	    insert_or_update_attribute(
-		$illrequest,
-		$metadata_map{ $attr },
-		$req->{ $attr });
-	}
-    }
-
-    foreach my $attr (keys %existing) {
-	if (!$existing{$attr}) {
-	    insert_or_update_attribute($illrequest, $attr, undef);
-	}
-    }
-}
-
-sub insert_or_update_attribute {
-    my ($illrequest, $attribute, $value) = @_;
-
-
-    my $existing = $illrequest->extended_attributes->find(
-	{
-	    illrequest_id => $illrequest->illrequest_id,
-	    type => $attribute
-	});
-
-    if (defined $existing) {
-	if (!defined $value) {
-	    say "DEBUG: $attribute is null deleting " if  $debug;
-	    $existing->delete;
-	} else {
-	    say "DEBUG: updating $attribute = ", $value if $debug;
-	    $existing->value($value)->store;
-	}
-    } else {
-	if (!defined $value) {
-	    say "DEBUG: $attribute is null ignoring " if  $debug;
-	} else {
-	    say "DEBUG: inserting $attribute = ", $value if $debug;
-	    Koha::ILL::Request::Attribute->new(
-		{
-		    illrequest_id => $illrequest->illrequest_id,
-		    type => $attribute,
-		    value => $value
-		})->store;
-	}
-    }
 }
 
 =head1 OPTIONS

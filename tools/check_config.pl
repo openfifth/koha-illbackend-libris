@@ -5,7 +5,6 @@
 # DELETE FROM deletedborrowers WHERE borrowernumber = 12886;
 
 use Modern::Perl;
-use YAML::XS qw( LoadFile );
 use Koha::Plugin::Com::OpenFifth::Libris;
 use Data::Dumper;
 $Data::Dumper::Sortkeys = 1;
