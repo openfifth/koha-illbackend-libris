@@ -15,9 +15,11 @@ use Koha::Patrons;
 
 # Get the path to, and read in, the Libris ILL config file
 my $config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
-my $checked_config = $config;
+my $checked_config = { %$config };    # a copy, since checked keys are deleted from it
 
-say Dumper $config;
+# The API keys are not printed
+my $shown = { %$config, libraries => { map { $_ => { libris_key => '********' } } keys %{ $config->{libraries} || {} } } };
+say Dumper $shown;
 
 # Patrons
 foreach my $var ( qw( unknown_patron libris_borrowernumber ) ) {
@@ -39,7 +41,8 @@ foreach my $var ( qw( unknown_patron libris_borrowernumber ) ) {
 # Patron ID fields
 foreach my $field ( qw( patron_id_field patron_id_field_alt ) ) {
 
-    if ( $config->{ $field } =~ m/^userid|cardnumber|borrowernumber$/ ) {
+    next unless defined $config->{ $field };
+    if ( $config->{ $field } =~ m/^(?:userid|cardnumber|borrowernumber)$/ ) {
         say GREEN, "OK, $field looks ok ($config->{ $field })", RESET;
     } else {
         say RED, "$field contains an illegal value: $config->{ $field }", RESET;
@@ -48,5 +51,6 @@ foreach my $field ( qw( patron_id_field patron_id_field_alt ) ) {
 
 }
 
+delete $checked_config->{libraries};
 say "Not checked:";
 say Dumper $checked_config;

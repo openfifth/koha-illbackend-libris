@@ -12,7 +12,7 @@ use Getopt::Long;
 use Pod::Usage;
 use DateTime;
 use utf8;
-binmode(STDOUT, ":utf8");
+binmode( STDOUT, ":encoding(UTF-8)" );
 $| = 1; # Don't buffer output
 
 use Koha::Plugin::Com::OpenFifth::Libris::Processor::Reminders;

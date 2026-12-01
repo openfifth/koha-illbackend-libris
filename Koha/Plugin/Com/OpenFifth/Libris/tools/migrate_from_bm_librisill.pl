@@ -32,10 +32,12 @@ pod2usage(1) if $help;
 my $config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
 my %count;
 my @report = Koha::Plugin::Com::OpenFifth::Libris::migrate_from_bm( $config, { dry_run => $dry_run } );
-say 'No bm_librisill items found (items of its item type with a Libris order number in the non-public note).' unless @report;
+say 'No bm_librisill items found (items of its item type with a Libris order number in the non-public note).'
+    unless @report;
 foreach my $r (@report) {
     $count{ $r->{result} }++;
     say "$r->{result}: order $r->{orderid}, item $r->{itemnumber}" . ( $r->{detail} ? " ($r->{detail})" : '' );
 }
-say join ', ', map {"$_: $count{$_}"} sort keys %count;
+say join ', ', map { "$_: $count{$_}" } sort keys %count;
 say "Dry run, nothing was changed." if $dry_run;
+exit( $count{error} ? 1 : 0 );

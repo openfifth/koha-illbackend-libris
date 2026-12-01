@@ -62,18 +62,18 @@ Print more.
 =back
 
 Only one instance of a given processor runs at a time (a lock file in the
-C<lockdir> of koha-conf.xml).
+C<lockdir> of koha-conf.xml). The exit status is 1 if any processor failed or
+could not start, so a crontab line can be monitored.
 
 =cut
 
 use Modern::Perl;
 use utf8;
-binmode STDOUT, ":utf8";
+binmode STDOUT, ":encoding(UTF-8)";
 $| = 1;
 
 use Getopt::Long qw( GetOptions );
 use Pod::Usage   qw( pod2usage );
-use Try::Tiny;
 
 use Koha::Script -cron;
 use Koha::ILL::Request;
@@ -81,19 +81,19 @@ use Koha::ILL::Request;
 my ( $backend, $processor, $dry_run, $verbose, $debug, $help ) = ( '', '', 0, 0, 0, 0 );
 my %opt;
 GetOptions(
-    'backend=s'     => \$backend,
-    'processor=s'   => \$processor,
-    'o|option=s%'   => \%opt,
-    'dry-run'       => \$dry_run,
-    'v|verbose'     => \$verbose,
-    'debug'         => \$debug,
-    'h|help'        => \$help,
+    'backend=s'   => \$backend,
+    'processor=s' => \$processor,
+    'o|option=s%' => \%opt,
+    'dry-run'     => \$dry_run,
+    'v|verbose'   => \$verbose,
+    'debug'       => \$debug,
+    'h|help'      => \$help,
 ) or pod2usage(2);
 pod2usage(1) if $help;
 pod2usage( -msg => "--backend is required\n", -exitval => 2 ) unless $backend;
 
-my $loaded = Koha::ILL::Request->new->load_backend($backend);
-my $plugin = $loaded->{_my_backend};
+my $loaded    = Koha::ILL::Request->new->load_backend($backend);
+my $plugin    = $loaded->{_my_backend};
 my @available = @{ $plugin->{backend_wide_processors} || [] };
 die "Backend $backend has no backend-wide processors\n" unless @available;
 
@@ -102,15 +102,32 @@ die "Processor '$processor' not found in backend $backend\n" unless @run;
 
 $ENV{LIBRIS_DEBUG} = 1 if $debug;
 
+# An unknown option is nearly always a typo (-o mod=incoming), and would silently run the default
+my %known   = map  { $_ => 1 } map { $_->can('known_options') ? $_->known_options : () } @run;
+my @unknown = grep { !$known{$_} } sort keys %opt;
+die "Unknown option(s) for " . join( ', ', map { $_->{name} } @run ) . ": " . join( ', ', @unknown ) . "\n" if @unknown;
+
 my $options = { %opt, dry_run => $dry_run, verbose => $verbose || $debug, debug => $debug };
 
+# Every processor gets its turn, and a failure in one is reported at the end, not by skipping the rest
+my @failed;
 foreach my $p (@run) {
     my $script = Koha::Script->new( { script => $0, lock_name => "libris_$p->{name}" } );
-    try {
-        $script->lock_exec;
-    } catch {
-        die "Processor $p->{name} is already running\n";
-    };
+    my $locked = eval { $script->lock_exec; 1 };
+    unless ($locked) {
+        my $error = "$@";
+        if ( $error =~ /Unable to acquire the lock/ ) {
+            warn "Processor $p->{name} is already running\n";
+        } else {
+            warn "Processor $p->{name} could not take its lock: $error\n";
+        }
+        push @failed, $p->{name};
+        next;
+    }
     say "Running processor $p->{name}" if $options->{verbose};
-    $p->run( undef, $options );
+    unless ( eval { $p->run( undef, $options ); 1 } ) {
+        warn "Processor $p->{name} failed: $@";
+        push @failed, $p->{name};
+    }
 }
+exit( @failed ? 1 : 0 );

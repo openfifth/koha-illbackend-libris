@@ -1,23 +1,37 @@
 #!/usr/bin/perl
 
+=head1 NAME
+
+check_request.pl - Show what Libris says about a request
+
+=head1 SYNOPSIS
+
+  perl check_request.pl <SIGIL>-<order>
+  perl check_request.pl <SIGIL> <order>
+
+The sigil must be one with a key in the plugin configuration. Run as the Koha
+user, with the plugin directory in PERL5LIB.
+
+=cut
+
+use Koha::Script;
 use Modern::Perl;
 use Data::Dumper;
 $Data::Dumper::Sortkeys = 1;
 
 use Koha::Plugin::Com::OpenFifth::Libris;
 
-my $request_id = $ARGV[0];
-die "Usage: $0 <request_id>" unless $request_id;
-say "Looking up $request_id";
+my ( $sigil, $order ) = @ARGV == 2 ? @ARGV : ( ( $ARGV[0] // '' ) =~ m/^([^-]+)-(.+)$/ );
+die "Usage: $0 <SIGIL>-<order>   or   $0 <SIGIL> <order>\n" unless $sigil && $order;
+say "Looking up order $order as $sigil";
 
-# Get the path to, and read in, the Libris ILL config file
-my $ill_config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
-say Dumper $ill_config;
+my $config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
+die "No Libris API key is configured for sigil $sigil\n" unless $config->{libraries}{$sigil}{libris_key};
 
-# Get the sigil from the request_id and add it to the config in the place
-# where get_request_data() expects to find it.
-$request_id =~ m/(.*?)-.*/i;
-$ill_config->{ 'libris_sigil' } = $1;
-
-my $data = Koha::Plugin::Com::OpenFifth::Libris::get_request_data( $ill_config, $request_id );
-say Dumper $data;
+my $request = Koha::Plugin::Com::OpenFifth::Libris::fetch_request( $config, $sigil, $order );
+if ($request) {
+    say Dumper $request;
+} else {
+    say "Libris does not have order $order for $sigil";
+    exit 1;
+}

@@ -44,6 +44,8 @@ sub new {
     return $class->SUPER::new('Import');
 }
 
+sub known_options { return qw( sigil mode start_date end_date limit ) }
+
 sub run {
     my ( $self, $update, $options ) = @_;
     $options ||= {};
@@ -59,20 +61,36 @@ sub run {
     my $end_date   = $options->{end_date}   || $dt->ymd;
     my $start_date = $options->{start_date} || $dt->clone->subtract( days => 1 )->ymd;
 
+    # A problem with one sigil (a wrong key, Libris being unreachable) must not stop the others
+    my @errors;
     foreach my $sigil (@sigils) {
         say "Sigil $sigil, mode $mode" if $options->{verbose};
-        my $ill_config = $self->config_for_sigil( $sigil, $config );
-        my $data;
-        if ( $mode eq 'outgoing' ) {
-            my $query = "start_date=$start_date&end_date=$end_date";
-            say $query if $options->{verbose};
-            $data = Koha::Plugin::Com::OpenFifth::Libris::get_data_by_mode( $ill_config, $mode, $query );
-        } else {
-            $data = Koha::Plugin::Com::OpenFifth::Libris::get_data_by_mode( $ill_config, $mode );
-        }
-        say "Found $data->{'count'} requests" if $options->{verbose};
-        $self->process_requests( $ill_config, $data, { %$options, mode => $mode } );
+        my $ok = eval {
+            my $ill_config = $self->config_for_sigil( $sigil, $config );
+            my $data;
+            if ( $mode eq 'outgoing' ) {
+                my $query = "start_date=$start_date&end_date=$end_date";
+                say $query if $options->{verbose};
+                $data = Koha::Plugin::Com::OpenFifth::Libris::get_data_by_mode( $ill_config, $mode, $query );
+            } else {
+                $data = Koha::Plugin::Com::OpenFifth::Libris::get_data_by_mode( $ill_config, $mode );
+            }
+            say "Found " . ( $data->{'count'} // 0 ) . " requests" if $options->{verbose};
+            $self->process_requests( $ill_config, $data, { %$options, mode => $mode } );
+            1;
+        };
+        next if $ok;
+        my $error = $@;
+        $error =~ s/\s+\z//;
+        warn "Sigil $sigil, mode $mode: $error\n";
+        push @errors, "sigil $sigil: $error";
     }
+    die "Import ($mode) failed for "
+        . scalar(@errors) . " of "
+        . scalar(@sigils)
+        . " sigils:\n"
+        . join( "\n", @errors ) . "\n"
+        if @errors;
     return;
 }
 

@@ -41,5 +41,15 @@ along with the comparison links — do not edit the heading or the links by hand
 - Receiving a loan queued the email, and charged the fee, for the patron before a change made on the receive form instead of the chosen one.
 - A request with an empty `bib_id` caused a lookup of an empty record at Libris; a minimal record is made instead.
 - Updating a request at Libris crashed if the request had no `last_modified` attribute.
+- The ILL action templates (receive, renew, respond, list, status and the OPAC create form) did not HTML-escape values from Libris or the request form, which allowed script injection into the staff client and OPAC. All output is now escaped.
+- A failed or empty answer from Libris called `exit` in library code, which killed the web worker when staff pressed "Läst" or sent a response. These actions now show the error, and a Libris reply that says it did not accept the change (`update_success` false) is an error too.
+- An unreachable Libris is no longer reported as "not found" by the migration, and one failing sigil, request or reminder no longer stops the rest of a run. Failures are reported at the end and the cron wrapper exits non-zero.
+- One request that fails to save no longer leaves a record and item behind without its request, and a request with a status Koha does not know is skipped with a warning instead of being stored with a broken status.
+- A Libris SRU outage during a refresh no longer replaces a full record with a minimal one, and the lookup uses https.
+- Manually created requests lacked the `type`, `volume_designation` and `title_of_article` attributes (a hash with duplicate keys), and had no sigil, so "Läst" failed on them.
+- Closing a request failed halfway without `AnonymousPatron`, and ignored a failure to delete the record.
+- CircStatus, Reminders and Refresh also touched requests of other ILL backends with the same status.
+- `check_request.pl` sent no API key with the plugin configuration, and `check_config.pl` printed the API keys.
+- A lock that could not be created was reported as "already running".
 
 [Unreleased]: https://github.com/openfifth/koha-illbackend-libris/compare/v1.0.0...HEAD

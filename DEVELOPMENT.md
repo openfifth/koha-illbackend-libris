@@ -22,7 +22,7 @@ prove -r t/
 - `t/*.t` are unit tests that need no database.
 - `t/db_dependent/*.t` use the Koha database, in a transaction that is rolled back. They start from a clean plugin state (`reset_plugin_state` in `t/lib/LibrisTestHelper.pm`), so they work against a database that already has a saved configuration. The Libris API is never called: tests mock `LWP::UserAgent` or the functions in the plugin that fetch data.
 - Not covered: the configure page template itself, and the search-engine lookups (`recordid2biblionumber`, `count_recordid`).
-- Code coverage (needs `Devel::Cover`): `cover -delete; HARNESS_PERL_SWITCHES=-MDevel::Cover=-select,Koha/Plugin prove -r t/; cover -report text`
+- Code coverage (needs `Devel::Cover`): `cover -delete; HARNESS_PERL_SWITCHES=-MDevel::Cover=-select,^Koha/Plugin prove -r t/; cover -report text`
 
 When you change the methods a plugin has (for example by adding `cronjob_nightly`),
 run `misc/devel/install_plugins.pl` once, since Koha caches them.
@@ -37,8 +37,8 @@ in a browser, set `SessionRestrictionByIP` to 0 and `ILLModule` to 1.
 
 ## Continuous integration
 
-`.github/workflows/main.yml` runs on pushes and pull requests to `main`, on
-version tags, and twice a month:
+`.github/workflows/main.yml` runs on pushes and pull requests to `main` (and
+`plugin-backend`, while the plugin is on that branch), on version tags, and twice a month:
 
 1. **Lint** - `perl -c` on every module and script, and `podchecker` on the POD.
 2. **Unit tests** - starts KTD with plugins on Koha 25.11, installs the plugin, runs

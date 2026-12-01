@@ -113,11 +113,13 @@ jobs:
         run: |
           export KTD_HOME=$(pwd)/../koha-testing-docker
           ktd --name libris --shell --run "
-            cd /kohadevbox/plugins/$GITHUB_REPO &&
-            export PERL5LIB=\$PERL5LIB:. &&
-            status=0 &&
-            for f in \$(find Koha dev -name '*.pm' -o -name '*.pl'); do perl -c \$f || status=1; done &&
-            podchecker docs/*.pod README.pod || status=1 &&
+            cd /kohadevbox/plugins/$GITHUB_REPO
+            export PERL5LIB=\$PERL5LIB:.
+            status=0
+            for f in \$(find Koha dev -name '*.pm' -o -name '*.pl'); do
+              perl -c \$f || status=1
+            done
+            podchecker docs/*.pod README.pod || status=1
             exit \$status
           "
 
@@ -149,10 +151,11 @@ jobs:
             export PERL5LIB=\$PERL5LIB:. &&
             sudo cpanm --notest Devel::Cover &&
             cover -delete &&
-            HARNESS_PERL_SWITCHES='-MDevel::Cover=-ignore,^t/,-select,^Koha/Plugin' prove -r t/ &&
+            HARNESS_PERL_SWITCHES='-MDevel::Cover=-ignore,^t/,-select,^Koha/Plugin' prove -r -s t/ &&
             cover -report text -report html_basic > coverage.txt
           "
           TOTAL=$(awk '/^Total/ { print $NF; exit }' coverage.txt)
+          [ -n "$TOTAL" ] || { echo "::error::No Total line in the coverage report"; exit 1; }
           {
             echo '## Code coverage'
             echo "Total: **${TOTAL}%** (minimum ${COVERAGE_MIN}%)"

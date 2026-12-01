@@ -42,6 +42,8 @@ sub new {
     return $class->SUPER::new('Refresh');
 }
 
+sub known_options { return qw( all limit sleep ) }
+
 sub run {
     my ( $self, $update, $options ) = @_;
     $options ||= {};
@@ -51,28 +53,47 @@ sub run {
     my $old_requests =
         $options->{all}
         ? Koha::ILL::Requests->search( { backend => 'Libris' } )
-        : Koha::ILL::Requests->search( [ { status => 'IN_LAST' }, { status => 'IN_KANRES' }, { status => 'IN_UTEL' } ] );
+        : Koha::ILL::Requests->search( { backend => 'Libris', status => [ 'IN_LAST', 'IN_KANRES', 'IN_UTEL' ] } );
 
     my $count = 0;
+    my @errors;
     while ( my $req = $old_requests->next ) {
         next unless $req->orderid;
         say "Going to refresh request with illrequest_id=", $req->illrequest_id if $options->{verbose};
+
         # The sigil of the library that placed the request is stored as the
         # ILL request attribute "requesting_library"
-        my $attr = $req->extended_attributes->find( { type => 'requesting_library' } ) or next;
-        my $ill_config = eval { $self->config_for_sigil( $attr->value, $config ) };
-        if ( !$ill_config ) {
-            warn "Request " . $req->illrequest_id . ": $@";
+        my $attr = $req->extended_attributes->find( { type => 'requesting_library' } );
+        unless ($attr) {
+            warn "Request "
+                . $req->illrequest_id
+                . " (order "
+                . $req->orderid
+                . ") has no requesting_library attribute, so it can not be refreshed\n";
             next;
         }
-        my $req_data = Koha::Plugin::Com::OpenFifth::Libris::get_request_data( $ill_config, $req->orderid );
-        my ($direction) = $req->status =~ /^(IN|OUT)_/;
-        $self->process_requests( $ill_config, $req_data, { %$options, ( $direction ? ( direction => $direction ) : () ) } );
+        my $ok = eval {
+            my $ill_config  = $self->config_for_sigil( $attr->value, $config );
+            my $req_data    = Koha::Plugin::Com::OpenFifth::Libris::get_request_data( $ill_config, $req->orderid );
+            my ($direction) = $req->status =~ /^(IN|OUT)_/;
+            $self->process_requests(
+                $ill_config, $req_data,
+                { %$options, ( $direction ? ( direction => $direction ) : () ) }
+            );
+            1;
+        };
+        if ( !$ok ) {
+            my $error = $@;
+            $error =~ s/\s+\z//;
+            warn "Request " . $req->illrequest_id . " (order " . $req->orderid . "): $error\n";
+            push @errors, "order " . $req->orderid . ": $error";
+        }
         $count++;
-        last if $options->{limit} && $options->{limit} == $count;
+        last         if $options->{limit} && $options->{limit} == $count;
         sleep $sleep if $sleep;
     }
     say "Refreshed $count requests" if $options->{verbose};
+    die scalar(@errors) . " of $count requests could not be refreshed:\n" . join( "\n", @errors ) . "\n" if @errors;
     return;
 }
 

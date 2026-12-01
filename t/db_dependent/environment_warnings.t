@@ -57,15 +57,20 @@ $backend_dir = undef;
 
 # koha-conf still names the legacy config
 $legacy_file = '/etc/koha/libris.yaml';
-@w = @{ $plugin->environment_warnings };
-like( $w[0], qr/libris_config.*used until you save a configuration/s, 'The legacy setting is used until a configuration is saved' );
+@w           = @{ $plugin->environment_warnings };
+like(
+    $w[0], qr/libris_config.*used until you save a configuration/s,
+    'The legacy setting is used until a configuration is saved'
+);
 libris_config();
 @w = @{ plugin()->environment_warnings };
 like( $w[0], qr/ignored now that the plugin is configured/, '... and ignored after' );
 $legacy_file = undef;
 
 # bm_librisill has settings in plugin_data
-$schema->resultset('PluginData')->create( { plugin_class => 'Koha::Plugin::Com::BM::BM_librisill', plugin_key => 'itemtype', plugin_value => 'X' } );
+$schema->resultset('PluginData')
+    ->create(
+    { plugin_class => 'Koha::Plugin::Com::BM::BM_librisill', plugin_key => 'itemtype', plugin_value => 'X' } );
 @w = @{ plugin()->environment_warnings };
 is( scalar @w, 1, 'bm_librisill gives one warning' );
 like( $w[0], qr/bm_librisill plugin is installed/, '... saying so' );

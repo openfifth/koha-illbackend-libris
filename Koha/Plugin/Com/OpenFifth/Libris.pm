@@ -36,11 +36,20 @@ use C4::Biblio qw( AddBiblio ModBiblio DelBiblio );
 use C4::Context;
 use C4::Letters;
 use C4::Message;
+use C4::Circulation qw( AddRenewal );
+use MARC::Field;
+use MARC::Record;
 use Koha::Account::DebitTypes;
+use Koha::Account::Line;
+use Koha::Checkouts;
+use Koha::ILL::Comment;
+use Koha::ILL::Request::Attributes;
 use Koha::DateUtils qw( dt_from_string );
 use Koha::ILL::Request::Attribute;
 use Koha::Patrons;
 use Koha::Item;
+use Koha::Biblios;
+use Koha::Database;
 use Koha::Items;
 use Koha::Holds;
 use Koha::Old::Checkouts;
@@ -344,7 +353,9 @@ sub get_config {
     my ($self) = @_;
     my $json = $self->retrieve_data('config');
     return {} unless $json;
-    return decode_json( _to_bytes($json) );
+    my $config = eval { decode_json( _to_bytes($json) ) };
+    die "The saved Libris configuration is not valid JSON, save the configuration page again: $@" if $@ || ref $config ne 'HASH';
+    return $config;
 }
 
 sub save_config {
@@ -481,6 +492,26 @@ sub load_config {
     die "No Libris configuration found. Configure the plugin first.\n";
 }
 
+=head3 clean_error
+
+  my $text = clean_error($@);
+
+An exception as one trimmed line of text. DBIx::Class wraps what dies inside a
+transaction as C<{UNKNOWN}: message at file line N>, where the location is that
+of the transaction code and not of the problem, so that is removed.
+
+=cut
+
+sub clean_error {
+    my ($error) = @_;
+    $error = "$error";
+    if ( $error =~ s/\A\{UNKNOWN\}: // ) {
+        $error =~ s/ at \S+ line \d+\.?\s*\z//;
+    }
+    $error =~ s/\s+\z//;
+    return $error;
+}
+
 =head3 api_base_url
 
 The Libris ILL API base URL, overridable with C<libris_api_url> in the config.
@@ -613,7 +644,9 @@ sub insert_or_update_attribute {
   my $req = fetch_request( $config, $sigil, $orderid );
 
 Fetches one request from the Libris API as the library with the given sigil.
-Returns undef (without dying or exiting) if it can not be found.
+Returns undef if Libris does not have it, or if the sigil has no key. Dies if
+Libris can not be reached or answers with an error, so that a failure is not
+mistaken for "no such request".
 
 =cut
 
@@ -621,8 +654,8 @@ sub fetch_request {
     my ( $config, $sigil, $orderid ) = @_;
     my $key = $config->{libraries}{$sigil}{libris_key} or return;
     my %c = ( %$config, libris_sigil => $sigil, libris_key => $key );
-    my $data = eval { get_data( \%c, "illrequests/__sigil__/$orderid" ) };
-    return unless $data && $data->{count};
+    my $data = get_data( \%c, "illrequests/__sigil__/$orderid" );
+    return unless $data->{count};
     return $data->{ill_requests}->[0];
 }
 
@@ -665,7 +698,9 @@ The patron is the one with the checkout, then the hold, then the last patron to
 have returned the item, then the Libris C<user_id>, then C<unknown_patron>.
 
 Returns a list of hashrefs C<{ orderid, itemnumber, result, detail }>, where
-C<result> is one of C<migrated>, C<would_migrate>, C<skipped> or C<not_found>.
+C<result> is one of C<migrated>, C<would_migrate>, C<skipped>, C<not_found> (Libris
+does not know the order) or C<error> (Libris could not be asked, or the request
+could not be created; nothing is changed for that item).
 
 =cut
 
@@ -691,9 +726,20 @@ sub migrate_from_bm {
             next;
         }
 
-        my ( $req, $sigil );
+        # A failure to reach Libris is not the same as Libris not knowing the order
+        my ( $req, $sigil, @fetch_errors );
         foreach my $s ( sort keys %{ $config->{libraries} || {} } ) {
-            $req = fetch_request( $config, $s, $orderid ) and ( $sigil = $s, last );
+            my $found = eval { fetch_request( $config, $s, $orderid ) };
+            if ($@) {
+                ( my $e = $@ ) =~ s/\s+\z//;
+                push @fetch_errors, "$s: $e";
+                next;
+            }
+            ( $req, $sigil ) = ( $found, $s ) and last if $found;
+        }
+        if ( !$req && @fetch_errors ) {
+            @$row{qw(result detail)} = ( 'error', 'could not ask Libris: ' . join( '; ', @fetch_errors ) );
+            next;
         }
         unless ($req) {
             @$row{qw(result detail)} = ( 'not_found', 'not found in Libris for any configured sigil' );
@@ -737,36 +783,47 @@ sub migrate_from_bm {
             next;
         }
 
-        my $illrequest = Koha::ILL::Request->new;
-        $illrequest->load_backend('Libris');
-        $illrequest->backend_create(
-            {
-                orderid        => $req->{lf_number},
-                borrowernumber => $borrower->borrowernumber,
-                biblio_id      => $item->biblionumber,
-                branchcode     => $borrower->branchcode,
-                status         => $status,
-                placed         => '',
-                replied        => '',
-                completed      => '',
-                medium         => $req->{media_type},
-                accessurl      => '',
-                cost           => '',
-                notesopac      => '',
-                notesstaff     => '',
-                backend        => 'Libris',
-                stage          => 'from_api',
+        # All or nothing for an item: a request without its attributes would be skipped on a re-run
+        my $ok = eval {
+            Koha::Database->new->schema->txn_do( sub {
+            my $illrequest = Koha::ILL::Request->new;
+            $illrequest->load_backend('Libris');
+            my $created = $illrequest->backend_create(
+                {
+                    orderid        => $req->{lf_number},
+                    borrowernumber => $borrower->borrowernumber,
+                    biblio_id      => $item->biblionumber,
+                    branchcode     => $borrower->branchcode,
+                    status         => $status,
+                    placed         => '',
+                    replied        => '',
+                    completed      => '',
+                    medium         => $req->{media_type},
+                    accessurl      => '',
+                    cost           => '',
+                    notesopac      => '',
+                    notesstaff     => '',
+                    backend        => 'Libris',
+                    stage          => 'from_api',
+                }
+            );
+            die( ( $created->{message} || $created->{status} || 'unknown error' ) . "\n" ) if $created->{error};
+            insert_or_update_attributes( $illrequest, $req );
+
+            # Reminders count from the date received; the item's accession date is the closest we have
+            if ( $arrived && $item->dateaccessioned ) {
+                insert_or_update_attribute( $illrequest, 'date_received', "" . $item->dateaccessioned );
             }
-        );
-        insert_or_update_attributes( $illrequest, $req );
 
-        # Reminders count from the date received; the item's accession date is the closest we have
-        if ( $arrived && $item->dateaccessioned ) {
-            insert_or_update_attribute( $illrequest, 'date_received', "" . $item->dateaccessioned );
+            $item->itype( $config->{ill_itemtype} )->store
+                if $config->{ill_itemtype} && $item->itype ne $config->{ill_itemtype};
+            } );
+            1;
+        };
+        unless ($ok) {
+            @$row{qw(result detail)} = ( 'error', 'could not create the request: ' . clean_error($@) );
+            next;
         }
-
-        $item->itype( $config->{ill_itemtype} )->store
-            if $config->{ill_itemtype} && $item->itype ne $config->{ill_itemtype};
         $row->{result} = 'migrated';
     }
     return @report;
@@ -836,18 +893,26 @@ sub cronjob_nightly {
     my ($self) = @_;
 
     # Switched off on the configuration page, e.g. when the processors run from their own crontab lines
-    return if $self->get_config->{disable_cron_hook};
+    my $switch = eval { $self->get_config };
+    return if $switch && $switch->{disable_cron_hook};
 
     require Koha::Script;
     require Try::Tiny;
     my $script = Koha::Script->new( { script => 'libris_cronjob_nightly', lock_name => 'libris_cronjob_nightly' } );
     my $locked = eval { $script->lock_exec; 1 };
     if ( !$locked ) {
-        warn "Libris ILL backend: the previous cron run is still running, skipping this one\n";
-        return;
+        my $error = "$@";
+        # Only a lock that is held means the last run is still going; anything else (e.g. the
+        # lock directory is not writable) means cron will never run, which must be seen
+        if ( $error =~ /Unable to acquire the lock/ ) {
+            warn "Libris ILL backend: the previous cron run is still running, skipping this one\n";
+            return;
+        }
+        die "Libris ILL backend: could not take the cron lock: $error\n";
     }
 
-    my $config = $self->get_config;
+    my $config = eval { $self->get_config };
+    die "Libris ILL backend: the saved configuration can not be read: $@" unless $config;
     unless ( %$config && $config->{libraries} ) {
         warn "Libris ILL backend: not configured, nothing to do\n";
         return;
@@ -1339,6 +1404,18 @@ sub close {
     my ( $self, $params ) = @_;
     my $stage = $params->{other}->{stage};
     my $request = $params->{request};
+    my $anon = C4::Context->preference( 'AnonymousPatron' );
+    unless ($anon) {
+        # Anonymising needs it, and without it the request would fail halfway
+        return {
+            error   => 1,
+            status  => '',
+            message => 'The AnonymousPatron system preference must be set to close a request',
+            method  => 'receive',
+            stage   => 'commit',
+            next    => 'illview',
+        };
+    }
     my $ill_config = load_config();
     my $sg = Koha::Plugin::Com::OpenFifth::Libris::status_graph();
 
@@ -1374,6 +1451,17 @@ sub close {
     # Delete the record
     if ($all_deleted) {
         my $error = C4::Biblio::DelBiblio( $request->biblio_id );
+        if ($error) {
+            # Do not anonymise and close a request whose record is still there
+            return {
+                error   => 1,
+                status  => '',
+                message => "Could not delete record " . $request->biblio_id . ": $error",
+                method  => 'receive',
+                stage   => 'commit',
+                next    => 'illview',
+            };
+        }
     }
 
     # Update or delete the illrequest
@@ -1613,6 +1701,16 @@ sub receive {
         ## Show the screen for receiving something
 
         my $item = Koha::Items->find({ biblionumber => $request->biblio_id });
+        unless ($item) {
+            return {
+                error   => 1,
+                status  => 'no_item',
+                message => 'There is no item on the record of this request, so it can not be received',
+                method  => 'receive',
+                stage   => 'commit',
+                next    => 'illview',
+            };
+        }
 
         my $letter_code = 'ILL_ANK_LAN';
         if ( $request->extended_attributes->find({type => 'media_type'}) && $request->extended_attributes->find({type => 'media_type'})->value eq 'Kopia' ) {
@@ -1725,6 +1823,7 @@ sub upsert_receiving_library {
     # array of hashes describing libraries. We should only be getting data about
     # one library back, so we pick out the first one.
     my $lib_data = $all_lib_data->{'libraries'}->[0];
+    die "Libris has no data about library $receiver_sigil\n" unless $lib_data;
 
     # Try to find an existing library with the given sigil
     my $library = Koha::Patrons->find({ cardnumber => $receiver_sigil });
@@ -1802,7 +1901,14 @@ sub upsert_record {
         # request, the record might have been deleted. So we need to check, and create
         # a minimal record if necessary.
         unless ( $record ) {
-            $record = get_record_from_request( $libris_req );
+            my $existing = $action eq 'update' && $saved_req && $saved_req->biblio_id ? Koha::Biblios->find( $saved_req->biblio_id ) : undef;
+            if ( $existing ) {
+                # Keep what we have rather than replacing a full record with a stub
+                $record = $existing->metadata->record;
+                $record->delete_fields( $record->field('942') );    # added again below
+            } else {
+                $record = get_record_from_request( $libris_req );
+            }
         }
     }
 
@@ -1861,7 +1967,14 @@ sub get_record_from_libris {
 
     my ( $libris_id ) = @_; 
 
-    my $xml = get("http://api.libris.kb.se/sru/libris?version=1.1&operation=searchRetrieve&query=rec.recordIdentifier=$libris_id");
+    my $ua = LWP::UserAgent->new;
+    $ua->agent("Koha ILL");
+    my $url = "https://api.libris.kb.se/sru/libris?version=1.1&operation=searchRetrieve&query=rec.recordIdentifier=" . uri_escape_utf8($libris_id);
+    my $res = $ua->get($url);
+    # A failure to reach Libris is not the same as Libris not having the record
+    die "Libris SRU GET $url failed: " . $res->status_line . "\n" unless $res->is_success;
+
+    my $xml = $res->decoded_content;
     return unless $xml;
     $xml =~ m/(<record .*>.*?<\/record>)<\/recordData>/;
     my $record_xml = $1;
@@ -1939,31 +2052,16 @@ sub get_data {
 
     # Create a request
     my $url = "$base_url/$fragment";
-    if ( $ENV{LIBRIS_DEBUG} ) { say STDERR "Requesting $url"; }
+    if ( $ENV{LIBRIS_DEBUG} ) { warn "Requesting $url\n"; }
     my $request = HTTP::Request->new( GET => $url );
     $request->header( 'api-key' => $libriskey );
 
     # Pass request to the user agent and get a response back
     my $res = $ua->request($request);
+    die "Libris GET $url failed: " . $res->status_line . "\n" unless $res->is_success;
 
-    my $json;
-    # Check the outcome of the response
-    if ($res->is_success) {
-        $json = $res->content;
-    } else {
-        say STDERR $res->status_line;
-    }
-
-    unless ( $json ) {
-        warn "No JSON!\n";
-    }
-
-    my $data = decode_json( $json );
-    if ( $data->{'count'} == 0 ) {
-        warn "No data!\n";
-    }
-
-    # say Dumper $data if $debug;
+    my $data = eval { decode_json( $res->content ) };
+    die "Libris GET $url: the answer is not valid JSON" . ( $@ ? ": $@" : "\n" ) if $@ || ref $data ne 'HASH';
 
     return $data;
 
@@ -2111,7 +2209,7 @@ sub recordid2biblionumber {
     if ($total_hits > 0) {
         return $engine->extract_biblionumber( $results->[0] );
     }
-    return undef;
+    return;
 
 }
 
@@ -2148,10 +2246,12 @@ sub set_status_read {
     my ( $self, $params ) = @_;
 
     my $request = $params->{request};
-    my $res = _update_libris( $request, 'read' );
+    my $res = eval { _update_libris( $request, 'read' ) };
+    my $error = $@;
+    warn "Libris ILL backend: set_status_read failed: $error" if $error;
 
     # Check the outcome of the response
-    if ( $res->is_success ) {
+    if ( $res && $res->is_success ) {
 
         # -> create response.
         return {
@@ -2170,7 +2270,7 @@ sub set_status_read {
         return {
             error   => 1,
             status  => '',
-            message => $res->status_line,
+            message => $error ? "$error" : $res->status_line,
             method  => 'set_status_read',
             stage   => 'error',
             next    => 'illview',
@@ -2206,9 +2306,11 @@ sub respond {
         my $extra_content  = join '', map { "&$_->[0]=" . uri_escape_utf8( $_->[1] ) }
             ( [ response_id => $response_id ], [ added_response => $added_response ], [ may_reserve => $may_reserve ] );
         warn "Extra content for the Libris response: $extra_content\n" if $ENV{LIBRIS_DEBUG};
-        my $res = _update_libris( $request, 'response', $extra_content );
+        my $res = eval { _update_libris( $request, 'response', $extra_content ) };
+        my $error = $@;
+        warn "Libris ILL backend: respond failed: $error" if $error;
 
-        if ( $res->is_success ) {
+        if ( $res && $res->is_success ) {
 
             # -> create response.
             return {
@@ -2227,7 +2329,7 @@ sub respond {
             return {
                 error   => 1,
                 status  => '', 
-                message => $res->status_line, 
+                message => $error ? "$error" : $res->status_line, 
                 method  => 'respond',
                 stage   => 'commit',
                 next    => 'illview',
@@ -2297,117 +2399,66 @@ sub _update_libris {
     if ( $ENV{LIBRIS_DEBUG} ) { warn "*** orderid: $orderid"; }
 
     # Figure out the sigil that the current request is connected to
-    my $sigil = $request->extended_attributes->find({ type => 'requesting_library' })->value();
-    if ( $ENV{LIBRIS_DEBUG} ) { warn "Handling request on behalf of $sigil"; }
+    my $sigil_attribute = $request->extended_attributes->find({ type => 'requesting_library' });
+    die "Request " . $request->illrequest_id . " has no requesting_library attribute, so the Libris sigil is not known\n"
+        unless $sigil_attribute;
+    my $sigil = $sigil_attribute->value();
 
-    # Get the path to, and read in, the Libris ILL config file
     my $ill_config = load_config();
 
     # Make sure relevant data for the active sigil/library are easily available
+    my $libris_key = $ill_config->{ 'libraries' }->{ $sigil }->{ 'libris_key' };
+    die "No Libris API key is configured for sigil $sigil\n" unless $libris_key;
     $ill_config->{ 'libris_sigil' } = $sigil;
-    $ill_config->{ 'libris_key' } = $ill_config->{ 'libraries' }->{ $sigil }->{ 'libris_key' };
+    $ill_config->{ 'libris_key' }   = $libris_key;
 
-    my $status = $request->status;
-    $status =~ m/(.*?)_.*/g;
-    my $direction = $1;
+    my ( $direction ) = ( $request->status // '' ) =~ m/^(IN|OUT)_/;
 
-    my $orig_data = _get_data_from_libris( $ill_config, "illrequests/$sigil/$orderid" );
-
-    # Pick out the timestamp
+    # Libris wants the timestamp of the version we are changing
+    my $orig_data = get_data( $ill_config, "illrequests/__sigil__/$orderid" );
     my $timestamp = $orig_data->{'ill_requests'}->[0]->{'last_modified'};
-    if ( $ENV{LIBRIS_DEBUG} ) { warn "*** timestamp: $timestamp"; }
+    die "Libris does not know order $orderid for sigil $sigil\n" unless defined $timestamp;
 
     ## Make the call back to Libris, to change the status
 
-    # Create a user agent object
     my $ua = LWP::UserAgent->new;
     $ua->agent("Koha ILL");
 
-    # Create a request
     my $url = api_base_url($ill_config) . "/illrequests/$sigil/$orderid";
     if ( $ENV{LIBRIS_DEBUG} ) { warn "POSTing to $url"; }
     my $req = HTTP::Request->new( 'POST', $url );
-    $req->header( 'api-key' => $ill_config->{ 'libris_key' } );
+    $req->header( 'api-key' => $libris_key );
     $req->header( 'Content-Type' => 'application/x-www-form-urlencoded' );
     $req->content( "action=$action&timestamp=$timestamp$extra_content" );
 
-    # Pass request to the user agent and get a response back
     my $res = $ua->request($req);
+    die "Libris POST $url failed: " . $res->status_line . "\n" unless $res->is_success;
 
-    # Check the outcome of the response
-    if ( $res->is_success ) { 
+    my $new_data = eval { decode_json( $res->content ) };
+    die "Libris POST $url: the answer is not valid JSON" . ( $@ ? ": $@" : "\n" ) if $@ || ref $new_data ne 'HASH';
 
-        my $json = $res->content;
-        my $new_data = decode_json( $json );
-
-        if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Update action: " . $new_data->{'update_action'}; }
-        if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Update success: " . $new_data->{'update_success'}; }
-        if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Update message: " . $new_data->{'update_message'}; }
-        if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Last modified: " . $new_data->{'ill_requests'}->[0]->{'last_modified'}; }
-        if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Status: " . $new_data->{'ill_requests'}->[0]->{'status'}; }
-
-        # Update the request in the database
-        # FIXME Create a proper sub for updating data
-        $request->status( $direction . '_' . translate_status( $new_data->{'ill_requests'}->[0]->{'status'} ) );
-        insert_or_update_attribute( $request, 'last_modified', $new_data->{'ill_requests'}->[0]->{'last_modified'} );
-        $request->store;
-
-    } else {
-
-        warn "--- ERROR ---";
-
+    # An HTTP 200 does not mean Libris did it, e.g. when the timestamp was out of date
+    my $success = $new_data->{'update_success'};
+    if ( defined $success && $success =~ m/^(?:|0|false)$/i ) {
+        die "Libris did not accept '$action' for order $orderid: " . ( $new_data->{'update_message'} // 'no reason given' ) . "\n";
     }
+    if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Update message: " . ( $new_data->{'update_message'} // '' ); }
+
+    # Update the request in the database
+    my $new_request = $new_data->{'ill_requests'}->[0] || {};
+    my $code = defined $new_request->{'status'} ? translate_status( $new_request->{'status'} ) : undef;
+    if ( $direction && $code ) {
+        $request->status( $direction . '_' . $code );
+    } else {
+        warn "Order $orderid: Libris answered with a status Koha does not know ('" . ( $new_request->{'status'} // '' ) . "'), so the status was not changed\n";
+    }
+    insert_or_update_attribute( $request, 'last_modified', $new_request->{'last_modified'} ) if defined $new_request->{'last_modified'};
+    $request->store;
 
     return $res;
 
 }
 
-sub _get_data_from_libris {
-
-    my ( $ill_config, $fragment ) = @_;
-
-    my $base_url  = api_base_url($ill_config);
-    my $sigil     = $ill_config->{ 'libris_sigil' };
-    my $libriskey = $ill_config->{ 'libris_key' };
-
-    # Create a user agent object
-    my $ua = LWP::UserAgent->new;
-    $ua->agent("Koha ILL");
-
-    # Replace placeholders in the fragment
-    $fragment =~ s/__sigil__/$sigil/g;
-
-    # Create a request
-    my $url = "$base_url/$fragment";
-    if ( $ENV{LIBRIS_DEBUG} ) { warn "Requesting $url"; }
-    my $request = HTTP::Request->new( GET => $url );
-    $request->header( 'api-key' => $libriskey );
-
-    # Pass request to the user agent and get a response back
-    my $res = $ua->request($request);
-
-    my $json;
-    # Check the outcome of the response
-    if ($res->is_success) {
-        $json = $res->content;
-    } else {
-        warn $res->status_line;
-    }
-
-    unless ( $json ) {
-        warn "No JSON!";
-        exit;
-    }
-
-    my $data = decode_json( $json );
-    if ( $data->{'count'} == 0 ) {
-        warn "No data!";
-        exit;
-    }
-
-    return $data;
-
-}
 
 =head3 create
 
@@ -2484,32 +2535,44 @@ if ( $ENV{LIBRIS_DEBUG} ) { warn Dumper $params; }
         # Create a mapping between what the fields in the form are called and
         # what we want to save in the database. This also specifies which fields
         # should be saved as attributes.
-        my %attrmap = (
-            'medium'         => 'type',
-            'illtitle'       => 'title',
-            'author'         => 'author',
-            'year'           => 'year',
-            'isbn_issn'      => 'isbn_issn',
-            'message'        => 'message',
-            'active_library' => 'active_library',
-            'medium'         => 'media_type',
-            'due_date_guar'  => 'due_date_guar',
-            'due_date_max'   => 'due_date_max',
-            'volume'         => 'volume_designation',
-            'volume'         => 'volume',
-            'pages'          => 'pages',
-            'arttitle'       => 'title_of_article',
-            'arttitle'       => 'article_title',
-            'artauthor'      => 'author_of_article',
-            'year'           => 'year',
-            'librarian'      => 'operator',
+        # A form field can be saved as more than one attribute type, so this is a list of
+        # pairs (form field, attribute type) and not a hash, which would only keep the last
+        my @attrmap = (
+            [ 'medium'         => 'type' ],
+            [ 'illtitle'       => 'title' ],
+            [ 'author'         => 'author' ],
+            [ 'year'           => 'year' ],
+            [ 'isbn_issn'      => 'isbn_issn' ],
+            [ 'message'        => 'message' ],
+            [ 'active_library' => 'active_library' ],
+            [ 'medium'         => 'media_type' ],
+            [ 'due_date_guar'  => 'due_date_guar' ],
+            [ 'due_date_max'   => 'due_date_max' ],
+            [ 'volume'         => 'volume_designation' ],
+            [ 'volume'         => 'volume' ],
+            [ 'pages'          => 'pages' ],
+            [ 'arttitle'       => 'title_of_article' ],
+            [ 'arttitle'       => 'article_title' ],
+            [ 'artauthor'      => 'author_of_article' ],
+            [ 'librarian'      => 'operator' ],
         );
-        foreach my $type ( keys %attrmap ) {
-            my $save_as_type = $attrmap{ $type };
+        # Later actions on the request (read, respond) talk to Libris as the library that placed it
+        my @sigils = keys %{ $ill_config->{libraries} || {} };
+        if ( @sigils == 1 ) {
+            Koha::ILL::Request::Attribute->new({
+                illrequest_id => $request->illrequest_id,
+                type          => 'requesting_library',
+                value         => $sigils[0],
+            })->store;
+        }
+        foreach my $pair (@attrmap) {
+            my ( $field, $save_as_type ) = @$pair;
+            my $value = $params->{other}->{ $field };
+            next unless defined $value;
             Koha::ILL::Request::Attribute->new({
                 illrequest_id => $request->illrequest_id,
                 type          => $save_as_type,
-                value         => $params->{other}->{ $type },
+                value         => $value,
             })->store;
         }
 

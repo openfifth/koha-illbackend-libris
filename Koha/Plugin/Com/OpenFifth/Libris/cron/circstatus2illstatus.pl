@@ -6,6 +6,7 @@ circstatus2illstatus.pl - Update ILL statuses from circulation (wrapper for the 
 
 =cut
 
+use Modern::Perl;
 use Koha::Script -cron;
 use Try::Tiny;
 my $script = Koha::Script->new({ script => $0 });
@@ -15,9 +16,8 @@ try {
     die "$0 is already running\n";
 };
 
-use Modern::Perl;
 use utf8;
-binmode STDOUT, ":utf8";
+binmode STDOUT, ":encoding(UTF-8)";
 $| = 1; # Don't buffer output
 
 use Koha::Plugin::Com::OpenFifth::Libris::Processor::CircStatus;

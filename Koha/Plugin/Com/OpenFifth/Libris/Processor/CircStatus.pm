@@ -21,6 +21,7 @@ use Data::Dumper;
 $Data::Dumper::Sortkeys = 1;
 
 use C4::Context;
+use Koha::Database;
 use Koha::ILL::Comment;
 use Koha::ILL::Requests;
 use Koha::Plugin::Com::OpenFifth::Libris;
@@ -43,20 +44,22 @@ sub new {
     return $class->SUPER::new('CircStatus');
 }
 
+sub known_options { return () }
+
 sub run {
     my ( $self, $update, $options ) = @_;
     $options ||= {};
     my $verbose = $options->{verbose};
 
-    my $dbh = C4::Context->dbh;
+    my $dbh        = C4::Context->dbh;
     my $ill_config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
-    my $plugin = Koha::Plugin::Com::OpenFifth::Libris->new( { enable_plugins => 1 } );
-    my $sg = $plugin->status_graph;
+    my $plugin     = Koha::Plugin::Com::OpenFifth::Libris->new( { enable_plugins => 1 } );
+    my $sg         = $plugin->status_graph;
 
     # Close at once when returned, unless close_on_return is 0 (then staff press Avsluta)
     my $close_on_return = defined $ill_config->{close_on_return} ? $ill_config->{close_on_return} : 1;
 
-    my $anon = C4::Context->preference( 'AnonymousPatron' );
+    my $anon = C4::Context->preference('AnonymousPatron');
     die "You need to set the AnonymousPatron syspref\n" unless $anon;
     say "Anonymous patron: $anon" if $verbose;
 
@@ -66,63 +69,80 @@ sub run {
         'IN_UTL' => 'IN_RET',
     );
 
+    my $schema = Koha::Database->new->schema;
+    my @errors;
+
+    # Closing a request can fail (e.g. the record can not be deleted). That must not leave it
+    # half done, or stop the other requests, so each request is its own transaction.
+    my $close = sub {
+        my ($req) = @_;
+        say "Going to anonymize and clean up" if $verbose;
+        my $result = $plugin->close( { other => { stage => 'commit' }, request => $req } );
+        die "$result->{message}\n" if $result && $result->{error};
+    };
+    my $each = sub {
+        my ( $req, $work ) = @_;
+        return if eval { $schema->txn_do($work); 1 };
+        my $error = Koha::Plugin::Com::OpenFifth::Libris::clean_error($@);
+        warn "illrequest_id=" . $req->illrequest_id . ": $error\n";
+        push @errors, "illrequest_id=" . $req->illrequest_id . ": $error";
+    };
+    my $on_loan_sql =
+        'SELECT issue_id FROM issues WHERE borrowernumber = ? AND itemnumber IN ( SELECT itemnumber FROM items WHERE biblionumber = ? )';
+
     # Loop over old statuses
-    STATUS: foreach my $old_status ( keys %statuses ) {
+    foreach my $old_status ( sort keys %statuses ) {
 
         say "Looking at $old_status" if $verbose;
 
-        my $new_status = $statuses{ $old_status };
-        my $old_status_name = $sg->{ $old_status }->{ 'name' };
-        my $new_status_name = $sg->{ $new_status }->{ 'name' };
+        my $new_status      = $statuses{$old_status};
+        my $old_status_name = $sg->{$old_status}->{'name'};
+        my $new_status_name = $sg->{$new_status}->{'name'};
 
-        my $old_requests = Koha::ILL::Requests->search({ status => $old_status });
-        REQUEST: while ( my $req = $old_requests->next ) {
+        my $old_requests = Koha::ILL::Requests->search( { status => $old_status, backend => 'Libris' } );
+        while ( my $req = $old_requests->next ) {
+            $each->(
+                $req,
+                sub {
+                    say "Looking at request" if $verbose;
 
-            say "Looking at request" if $verbose;
+                    my $borrowernumber = $req->borrowernumber;
+                    my $biblionumber   = $req->biblio_id;
+                    say "borrowernumber = $borrowernumber, biblionumber = $biblionumber" if $verbose;
 
-            my $borrowernumber = $req->borrowernumber;
-            say "borrowernumber = $borrowernumber" if $verbose;
-            my $biblionumber   = $req->biblio_id;
-            say "biblionumber = $biblionumber" if $verbose;
+                    # Check if the item is still on loan. This should catch both loans that have been
+                    # returned but not yet anonymized, as well as loans that have been returned and
+                    # immediately anonymized
+                    my $on_loan = $dbh->selectrow_hashref( $on_loan_sql, undef, $borrowernumber, $biblionumber );
+                    my $updated = '';
+                    if ( ( $old_status eq 'IN_ANK' && $on_loan ) || ( $old_status eq 'IN_UTL' && !$on_loan ) ) {
+                        if ( $options->{dry_run} ) {
+                            say "Dry run: would change $old_status to $new_status for illrequest_id="
+                                . $req->illrequest_id;
+                            return;
+                        }
 
-            # Check if the item is still on loan. This should catch both loans that have been
-            # returned but not yet anonymized, as well as loans that have been returned and
-            # immediately anonymized
-            my $on_loan = $dbh->selectrow_hashref( 'SELECT issue_id FROM issues WHERE borrowernumber = ? AND itemnumber IN ( SELECT itemnumber FROM items WHERE biblionumber = ? )', undef, $borrowernumber, $biblionumber );
-            say Dumper $on_loan if $verbose;
-            my $updated = '';
-            if ( ( $old_status eq 'IN_ANK' && $on_loan ) || ( $old_status eq 'IN_UTL' && !$on_loan ) ) {
-                say "Going to update status" if $verbose;
-                if ( $options->{dry_run} ) {
-                    say "Dry run: would change $old_status to $new_status for illrequest_id=" . $req->illrequest_id;
-                    next REQUEST;
+                        # Do the actual update
+                        $req->status($new_status);
+                        say "FROM $old_status to $new_status" if $verbose;
+                        $req->store;
+                        $updated = $new_status;
+                        Koha::ILL::Comment->new(
+                            {
+                                illrequest_id  => $req->illrequest_id,
+                                borrowernumber => $ill_config->{'libris_borrowernumber'},
+                                comment        => "Status ändrad från $old_status_name till $new_status_name.",
+                            }
+                        )->store();
+
+                        # Anonymize and clean up if this was a loan that was just returned
+                        $close->($req) if $close_on_return && $req->status eq 'IN_RET' && !$on_loan;
+                    } else {
+                        say "NOT going to update status" if $verbose;
+                    }
+                    say "illrequest_id=" . $req->illrequest_id . " new_status=$updated" if $verbose;
                 }
-                # Do the actual update
-                $req->status( $new_status );
-                say "FROM $old_status to $new_status" if $verbose;
-                $req->store;
-                $updated = $new_status;
-                # Add a comment
-                my $comment = Koha::ILL::Comment->new({
-                    illrequest_id  => $req->illrequest_id,
-                    borrowernumber => $ill_config->{ 'libris_borrowernumber' },
-                    comment        => "Status ändrad från $old_status_name till $new_status_name.",
-                });
-                $comment->store();
-                # Anonymize and clean up if this was a loan that was just returned
-                if ( $close_on_return && $req->status eq 'IN_RET' && !$on_loan ) {
-                    say "Going to anonymize and clean up" if $verbose;
-                    my $params = {
-                        'other'   => { 'stage' => 'commit' },
-                        'request' => $req,
-                    };
-                    $plugin->close( $params );
-                }
-            } else {
-                say "NOT going to update status" if $verbose;
-            }
-            say "illrequest_id=" . $req->illrequest_id . " borrowernumber=$borrowernumber biblionumber=$biblionumber new_status=$updated" if $verbose;
-
+            );
         }
 
     }
@@ -132,16 +152,22 @@ sub run {
     if ($close_on_return) {
         my $returned = Koha::ILL::Requests->search( { status => 'IN_RET', backend => 'Libris' } );
         while ( my $req = $returned->next ) {
-            my $on_loan = $dbh->selectrow_hashref( 'SELECT issue_id FROM issues WHERE borrowernumber = ? AND itemnumber IN ( SELECT itemnumber FROM items WHERE biblionumber = ? )', undef, $req->borrowernumber, $req->biblio_id );
-            next if $on_loan;
-            if ( $options->{dry_run} ) {
-                say "Dry run: would close returned illrequest_id=" . $req->illrequest_id;
-                next;
-            }
-            say "Closing returned illrequest_id=" . $req->illrequest_id if $verbose;
-            $plugin->close( { other => { stage => 'commit' }, request => $req } );
+            $each->(
+                $req,
+                sub {
+                    return if $dbh->selectrow_hashref( $on_loan_sql, undef, $req->borrowernumber, $req->biblio_id );
+                    if ( $options->{dry_run} ) {
+                        say "Dry run: would close returned illrequest_id=" . $req->illrequest_id;
+                        return;
+                    }
+                    say "Closing returned illrequest_id=" . $req->illrequest_id if $verbose;
+                    $close->($req);
+                }
+            );
         }
     }
+
+    die scalar(@errors) . " request(s) could not be updated:\n" . join( "\n", @errors ) . "\n" if @errors;
 
     return;
 }

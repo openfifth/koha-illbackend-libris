@@ -17,6 +17,7 @@ see F<docs/cron.pod>.
 
 =cut
 
+use Modern::Perl;
 use Koha::Script -cron;
 use Try::Tiny;
 my $script = Koha::Script->new({ script => $0 });
@@ -29,9 +30,8 @@ try {
 use Getopt::Long;
 use Pod::Usage;
 use DateTime;
-use Modern::Perl;
 use utf8;
-binmode STDOUT, ":utf8";
+binmode STDOUT, ":encoding(UTF-8)";
 $| = 1; # Don't buffer output
 
 use Koha::Plugin::Com::OpenFifth::Libris::Processor::Import;
@@ -165,11 +165,11 @@ sub get_options {
     pod2usage( -exitval => 0 ) if $help;
 
     if ( $refresh && $libris_sigil ) {
-        pod2usage( -msg => "\n--refresh and --sigil can not be specified at the same time.\n", -exitval => 0 );
+        pod2usage( -msg => "\n--refresh and --sigil can not be specified at the same time.\n", -exitval => 2 );
     }
 
     if ( !$refresh && !$libris_sigil ) {
-        pod2usage( -msg => "\nIf you are not doing a --refresh, you must specify --mode and --sigil.\n", -exitval => 0 );
+        pod2usage( -msg => "\nIf you are not doing a --refresh, you must specify --mode and --sigil.\n", -exitval => 2 );
     }
 
     # Make sure mode has a valid value
@@ -181,8 +181,7 @@ sub get_options {
         'delivered' => 1,
         'outgoing' => 1,
     );
-    # FIXME Point out that the mode was invalid
-    pod2usage( -exitval => 0 ) unless $mode_ok{ $mode };
+    pod2usage( -msg => "\nUnknown mode '$mode'.\n", -exitval => 2 ) unless $mode_ok{ $mode };
 
     return ( $libris_sigil, $mode, $start_date, $end_date, $limit, $refresh, $refresh_all, $verbose, $debug, $test );
 

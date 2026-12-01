@@ -45,7 +45,7 @@ IN_AVSL is probably the one you want to hide.
 =head2 Plugin configuration page
 
 This backend is a Koha plugin (Koha 25.11 and newer). Install the .kpz, enable
-plugins (C<enable_plugins> in koha-conf.xml and the C<UseKohaPlugins> syspref),
+plugins (C<enable_plugins> in koha-conf.xml),
 then go to Administration > Manage plugins > Libris > Actions > Configure.
 
 The page has a table of libraries (sigil and Libris API key), a form field for

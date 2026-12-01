@@ -23,12 +23,13 @@ my $added_text = 'Some text';
 my $new_title  = "$old_title [ $added_text ]";
 my $subtitle   = 'The subtitle';
 
-my $record = MARC::Record->new();
-my $old_field = MARC::Field->new( '245', ' ', ' ',
+my $record    = MARC::Record->new();
+my $old_field = MARC::Field->new(
+    '245', ' ', ' ',
     'a' => $old_title,
     'b' => $subtitle,
 );
-$record->insert_fields_ordered( $old_field );
+$record->insert_fields_ordered($old_field);
 
 # Update the title and make sure the new one is what we expect it to be
 
