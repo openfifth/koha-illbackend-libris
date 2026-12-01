@@ -24,7 +24,7 @@ along with the comparison links — do not edit the heading or the links by hand
 - Setting to disable the plugin cron hook, for sites that run the processors from their own crontab lines, and `cron_modes` to choose which Libris modes the hook fetches.
 - `libris_api_url` setting to use another Libris ILL API endpoint.
 - Warnings on the configuration page and in the log about a leftover old backend, the koha-conf setting and the `bm_librisill` plugin.
-- Migration from the `bm_librisill` plugin: import of its settings, and `migrate_from_bm_librisill.pl` to adopt its items as Libris ILL requests (see `docs/migration.pod`).
+- Migration from the `bm_librisill` plugin: import of its settings, and `migrate_from_bm_librisill.pl` to adopt its items as Libris ILL requests (see `docs/migration.pod`). Adopted items get the status that matches where they are (arrived, on loan, returned), and the order number is read from both of its note formats.
 - `--dry-run` for all processors.
 - `close_on_return` setting: set to 0 to keep a returned loan at "Återlämnad", with its item in the catalogue, until staff press "Avsluta" (the `bm_librisill` workflow). Requests left at "Återlämnad" are closed when it is switched back on.
 - Unit tests and CI that runs them in KTD, with a code coverage report.

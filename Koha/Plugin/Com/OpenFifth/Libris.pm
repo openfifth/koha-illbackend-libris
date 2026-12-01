@@ -43,6 +43,7 @@ use Koha::Patrons;
 use Koha::Item;
 use Koha::Items;
 use Koha::Holds;
+use Koha::Old::Checkouts;
 use Koha::ILL::Request;
 use Koha::ILL::Requests;
 use utf8;
@@ -261,8 +262,8 @@ sub config_fields {
         { name => 'update_library_data',   type => 'bool',     label => 'Update library data',         help => 'Update saved partner library patrons when data is fetched again.' },
         { name => 'close_article_request_on_receive', type => 'bool', label => 'Close article requests on receive', help => 'Close (delete record and item, anonymise request) immediately when an article/copy is received.' },
         { name => 'delete_article_request_on_close',  type => 'bool', label => 'Delete article requests on close',  help => 'Delete the whole request when a Kopia request is closed. Irreversible.' },
-        { name => 'patron_id_field',       type => 'text',     label => 'Patron identifier field',     help => 'Borrower field matched against the Libris user_id (default: cardnumber).' },
         { name => 'close_on_return',       type => 'bool',     label => 'Close requests when returned', help => 'Yes (the default when not set): when the patron returns a loan the request is closed at once (anonymised, item and record deleted). No: it stops at Återlämnad and stays in the ILL list, with the item in the catalogue, until staff press Avsluta. Use No if items must be sent back to the lending library before they are removed.' },
+        { name => 'patron_id_field',       type => 'text',     label => 'Patron identifier field',     help => 'Borrower field matched against the Libris user_id (default: cardnumber).' },
         { name => 'patron_id_field_alt',   type => 'text',     label => 'Alternative patron field',    help => 'Checked if no patron is found with the main field.' },
         { name => 'patron_id_attributes',  type => 'list',     label => 'Patron identifier attributes', help => 'Comma separated extended patron attribute codes to also look in.' },
         { name => 'item_level_holds',      type => 'bool',     label => 'Item level holds',            help => 'Place holds on the item rather than the record.' },
@@ -629,15 +630,39 @@ sub fetch_request {
 
 =head3 migrate_from_bm
 
-  my $report = migrate_from_bm( $config, { dry_run => 1 } );
+  my @report = migrate_from_bm( $config, { dry_run => 1 } );
 
 The C<bm_librisill> plugin keeps no requests in Koha's ILL module: each
-borrowed item is just a biblio and an item (item type from its configuration,
-Libris order number in the non-public item note and in 887$a) plus a hold.
-This finds those items, looks each order up in Libris with the configured
-sigils, and creates a Libris ILL request attached to the existing biblio and
-item, so the item continues its life in the ILL module. Items already linked to
-a request are skipped. The item type is changed to C<ill_itemtype>.
+borrowed item is a biblio and an item (item type from its configuration), and
+the stage it is at is only visible from the item. This finds those items, looks
+each order up in Libris with the configured sigils, and creates a Libris ILL
+request attached to the existing biblio and item, so the item continues its life
+in the ILL module. Items already linked to a request are skipped. The item type
+is changed to C<ill_itemtype>.
+
+The order number is in the non-public item note: just the number until the item
+is registered as arrived, then C<+E<lt>active libraryE<gt> E<lt>numberE<gt>>
+(see C<_bm_order_id>). The status of the request comes from the item, since that
+is what bm_librisill's pages were showing:
+
+=over 4
+
+=item * checked out - C<IN_UTL> (on loan)
+
+=item * arrived (note starts with C<+>), not checked out, no hold - C<IN_RET>
+(returned: back in the library, waiting to go back to the lending library). This
+is what bm_librisill's "returned" page showed. Unless C<close_on_return> is 0, the
+CircStatus processor closes it, so set that first if the item should stay until
+staff press Avsluta.
+
+=item * arrived, with a hold - C<IN_ANK> (arrived, waiting for the patron)
+
+=item * not arrived - the status Libris reports
+
+=back
+
+The patron is the one with the checkout, then the hold, then the last patron to
+have returned the item, then the Libris C<user_id>, then C<unknown_patron>.
 
 Returns a list of hashrefs C<{ orderid, itemnumber, result, detail }>, where
 C<result> is one of C<migrated>, C<would_migrate>, C<skipped> or C<not_found>.
@@ -656,8 +681,8 @@ sub migrate_from_bm {
     my @report;
 
     while ( my $item = $items->next ) {
-        my $orderid = $item->itemnotes_nonpublic;
-        $orderid =~ s/^\s+|\s+$//g;
+        my $orderid = _bm_order_id( $item->itemnotes_nonpublic );
+        next unless length $orderid;
         my $row = { orderid => $orderid, itemnumber => $item->itemnumber };
         push @report, $row;
 
@@ -675,11 +700,22 @@ sub migrate_from_bm {
             next;
         }
 
-        # Who is it for? An existing checkout or hold first, then Libris' user_id
+        # Where is the item in its life?
+        my $checkout = $item->checkout;
+        my $hold     = Koha::Holds->search( { biblionumber => $item->biblionumber } )->next;
+        my $arrived  = ( $item->itemnotes_nonpublic // '' ) =~ /^\s*\+/ ? 1 : 0;
+        my ( $stage, $status );
+        if    ($checkout)         { ( $stage, $status ) = ( 'on loan', 'IN_UTL' ) }
+        elsif ( $arrived && $hold ) { ( $stage, $status ) = ( 'arrived', 'IN_ANK' ) }
+        elsif ($arrived)          { ( $stage, $status ) = ( 'returned', 'IN_RET' ) }
+        else                      { ( $stage, $status ) = ( 'not arrived', 'IN_' . ( translate_status( $req->{status} ) // 'UTEL' ) ) }
+
+        # Who is it for?
         my $borrowernumber;
-        if ( my $checkout = $item->checkout ) { $borrowernumber = $checkout->borrowernumber }
-        elsif ( my $hold = Koha::Holds->search( { biblionumber => $item->biblionumber } )->next ) {
-            $borrowernumber = $hold->borrowernumber;
+        if    ($checkout) { $borrowernumber = $checkout->borrowernumber }
+        elsif ($hold)     { $borrowernumber = $hold->borrowernumber }
+        elsif ( my $old = Koha::Old::Checkouts->search( { itemnumber => $item->itemnumber }, { order_by => { -desc => 'returndate' }, rows => 1 } )->next ) {
+            $borrowernumber = $old->borrowernumber;
         }
         my $borrower = $borrowernumber ? Koha::Patrons->find($borrowernumber) : undef;
         if ( !$borrower && $req->{user_id} ) {
@@ -692,8 +728,9 @@ sub migrate_from_bm {
             next;
         }
 
-        my $status = 'IN_' . translate_status( $req->{status} );
-        $row->{detail} = "sigil $sigil, status $status, patron " . $borrower->borrowernumber;
+        $row->{detail} = "sigil $sigil, $stage, status $status, patron " . $borrower->borrowernumber;
+        $row->{detail} .= ', will be closed by CircStatus unless close_on_return is 0'
+            if $status eq 'IN_RET' && ( !defined $config->{close_on_return} || $config->{close_on_return} );
 
         if ( $opts->{dry_run} ) {
             $row->{result} = 'would_migrate';
@@ -722,11 +759,35 @@ sub migrate_from_bm {
             }
         );
         insert_or_update_attributes( $illrequest, $req );
+
+        # Reminders count from the date received; the item's accession date is the closest we have
+        if ( $arrived && $item->dateaccessioned ) {
+            insert_or_update_attribute( $illrequest, 'date_received', "" . $item->dateaccessioned );
+        }
+
         $item->itype( $config->{ill_itemtype} )->store
             if $config->{ill_itemtype} && $item->itype ne $config->{ill_itemtype};
         $row->{result} = 'migrated';
     }
     return @report;
+}
+
+=head3 _bm_order_id
+
+  my $orderid = _bm_order_id( $itemnotes_nonpublic );
+
+The Libris order number from the non-public item note of a bm_librisill item:
+either the number alone, or C<+E<lt>active libraryE<gt> E<lt>numberE<gt>> once the
+item has been registered as arrived.
+
+=cut
+
+sub _bm_order_id {
+    my ($note) = @_;
+    $note //= '';
+    $note =~ s/^\s+|\s+$//g;
+    return $1 if $note =~ /^\+\S*\s+(\S+)/;
+    return $note;
 }
 
 =head2 ILL backend methods

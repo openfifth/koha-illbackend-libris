@@ -72,19 +72,49 @@ options (unknown patron, ILL branch and so on) by hand.
 For every item of the bm_librisill item type with an order number in its
 non-public note, the script looks the order up in Libris with each configured
 sigil, and creates a Libris ILL request attached to the existing biblio and item.
-The patron is taken from the item's checkout or hold, then from the Libris
-C<user_id>, then C<unknown_patron>. The item type is changed to C<ill_itemtype>.
-Orders that already have a request are skipped, so the script can be run again.
-Orders Libris does not know are reported as C<not_found> and left alone.
+The status of the request comes from where the item is in its life, which is what
+bm_librisill's pages showed:
+
+ bm_librisill                                    Libris plugin status
+ ----------------------------------------------  --------------------------------
+ Importera / Ankomstregistrera (not yet arrived) the status Libris reports
+ Ankomstregistrera done, hold, not collected     IN_ANK  (Inlån Ankommen)
+ Utlånade fjärrlån (checked out)                 IN_UTL  (Inlån Utlånad)
+ Återlämnade fjärrlån (back in the library)      IN_RET  (Inlån Återlämnad)
+ Borttagna fjärrlån (deleted)                    IN_AVSL (Inlån Avslutad)
+
+An item is "arrived" when its non-public note has been rewritten by bm_librisill
+to start with C<+> (C<+E<lt>active libraryE<gt> E<lt>numberE<gt>>); the script
+reads the order number from that too.
+
+The patron is taken from the item's checkout or hold, then from the last patron
+to have returned it, then from the Libris C<user_id>, then C<unknown_patron>. The
+item type is changed to C<ill_itemtype>. For arrived items a C<date_received> is
+set from the item's accession date, so reminders work. Orders that already have a
+request are skipped, so the script can be run again. Orders Libris does not know
+are reported as C<not_found> and left alone.
 
 =back
 
+=head3 Returned items and close_on_return
+
+By default the plugin closes a request as soon as its item is returned: the item
+and record are deleted and the request is anonymised. bm_librisill instead left a
+returned item in the catalogue until staff deleted it, because the item still has
+to go back to the lending library. To keep that workflow, set
+B<close_on_return> to 0 on the configuration page B<before> running the migration:
+returned items then stay at "Återlämnad" until staff press "Avsluta" (which is
+what deletes the item and record, as bm_librisill's delete did). The dry run says
+which items would be closed. "Borttagna fjärrlån" has no page of its own: closed
+requests (Inlån Avslutad) are in the ILL request list, where they can be filtered
+and searched, and can be hidden from the default view with the
+C<ILLHiddenRequestStatuses> preference.
+
+Things bm_librisill does that the plugin does not do the same way: it chooses the
+sigil from the staff user's library name, while the plugin uses the sigil stored
+on each request.
+
 After that, disable the bm_librisill plugin. Both plugins act on the same Libris
 requests, so running them together can import requests twice.
-
-Things bm_librisill does that the backend does not do the same way: it chooses the
-sigil from the staff user's library name, while the backend uses the sigil stored
-on each request; and its "deleted" and "returned" pages have no equivalent, the
-requests are managed from the ILL module and closed with "Avsluta".
 
 =cut

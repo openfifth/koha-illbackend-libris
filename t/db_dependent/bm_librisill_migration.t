@@ -14,6 +14,8 @@ use utf8;
 use Test::More;
 use Test::MockModule;
 use Test::Exception;
+use DateTime;
+use Koha::Checkout;
 
 use t::lib::TestBuilder;
 use Koha::Database;
@@ -74,7 +76,7 @@ $libris->redefine(
     fetch_request => sub {
         my ( $c, $sigil, $order ) = @_;
         push @asked, "$sigil/$order";
-        return $order eq '7001' && $sigil eq 'Tst' ? sample_request( { lf_number => '7001', request_id => 'Tst-7001', status => 'Levererad', bib_id => 'BIB7001', active_library => 'Zzz' } ) : undef;
+        return $sigil eq 'Tst' && $order =~ /^(7001|701\d)$/ ? sample_request( { lf_number => $order, request_id => "Tst-$order", status => 'Levererad', bib_id => "BIB$order", active_library => 'Zzz' } ) : undef;
     }
 );
 
@@ -110,6 +112,56 @@ my ( undef, $item3 ) = bm_item('7001');
 @report = $class->can('migrate_from_bm')->($config);
 my ($again) = grep { $_->{itemnumber} == $item3->itemnumber } @report;
 is( $again->{result}, 'skipped', 'An order that already has a request is skipped' );
+
+# --- The stage of the item decides the status
+sub staged_item {
+    my ( $order, $note ) = @_;
+    my ( $biblio, $item ) = bm_item($order);
+    $item->itemnotes_nonpublic($note)->store;
+    Koha::Holds->search( { biblionumber => $biblio->biblionumber } )->delete;
+    return ( $biblio, $item );
+}
+sub request_for { Koha::ILL::Requests->find( { orderid => shift } ) }
+
+# on loan: arrived (note starts with +) and checked out
+my $reader = $builder->build_object( { class => 'Koha::Patrons' } );
+my ( undef, $loan_item ) = staged_item( '7010', '+Zzz 7010' );
+Koha::Checkout->new( { borrowernumber => $reader->borrowernumber, itemnumber => $loan_item->itemnumber, branchcode => $config->{ill_branch}, issuedate => DateTime->now, date_due => DateTime->now->add( days => 14 ) } )->store;
+# arrived, waiting for the patron: arrived with a hold
+my ( $wait_biblio, $wait_item ) = staged_item( '7011', '+Zzz 7011' );
+my $waiting = $builder->build_object( { class => 'Koha::Patrons' } );
+$builder->build_object( { class => 'Koha::Holds', value => { borrowernumber => $waiting->borrowernumber, biblionumber => $wait_biblio->biblionumber, itemnumber => $wait_item->itemnumber } } );
+# returned: arrived, no hold and no checkout, but a checkout in the history
+my ( undef, $back_item ) = staged_item( '7012', '+Zzz 7012' );
+my $borrower_before = $builder->build_object( { class => 'Koha::Patrons' } );
+$builder->build_object( { class => 'Koha::Old::Checkouts', value => { borrowernumber => $borrower_before->borrowernumber, itemnumber => $back_item->itemnumber, returndate => '2026-11-01 10:00:00' } } );
+
+@report = $class->can('migrate_from_bm')->( $config, { dry_run => 1 } );
+%by_order = map { $_->{orderid} => $_ } @report;
+like( $by_order{7010}{detail}, qr/on loan, status IN_UTL/, 'A checked out item is on loan' );
+like( $by_order{7011}{detail}, qr/arrived, status IN_ANK/, 'An arrived item with a hold is arrived (IN_ANK)' );
+like( $by_order{7012}{detail}, qr/returned, status IN_RET/, 'An arrived item that is back is returned (IN_RET)' );
+like( $by_order{7012}{detail}, qr/closed by CircStatus unless close_on_return is 0/, '... with a warning that it will be closed' );
+my $keep = { %$config, close_on_return => 0 };
+my @keep = $class->can('migrate_from_bm')->( $keep, { dry_run => 1 } );
+unlike( ( grep { $_->{orderid} eq '7012' } @keep )[0]{detail}, qr/closed by CircStatus/, 'No warning when close_on_return is 0' );
+
+@report = $class->can('migrate_from_bm')->($config);
+is( request_for('7010')->status, 'IN_UTL', 'The checked out item migrates as on loan' );
+is( request_for('7010')->borrowernumber, $reader->borrowernumber, '... for the patron who has it' );
+is( request_for('7011')->status, 'IN_ANK', 'The waiting item migrates as arrived' );
+is( request_for('7011')->borrowernumber, $waiting->borrowernumber, '... for the patron with the hold' );
+is( request_for('7011')->extended_attributes->find( { type => 'date_received' } )->value, substr( $wait_item->dateaccessioned, 0, 10 ), '... with a date received, so reminders work' );
+is( request_for('7012')->status, 'IN_RET', 'The returned item migrates as returned' );
+is( request_for('7012')->borrowernumber, $borrower_before->borrowernumber, '... for the last patron who had it' );
+is( Koha::Items->find( $back_item->itemnumber )->itype, $config->{ill_itemtype}, '... and gets the ILL item type, so it can be closed later' );
+
+# The order number comes out of both note formats
+my $order_id = $class->can('_bm_order_id');
+is( $order_id->('7001'), '7001', 'A plain note is the order number' );
+is( $order_id->('  7001 '), '7001', '... trimmed' );
+is( $order_id->('+Tida Tida-250101-1234'), 'Tida-250101-1234', 'After arrival it is the second word of +<library> <number>' );
+is( $order_id->(undef), '', 'No note gives nothing' );
 
 # No known item type
 reset_plugin_state();
