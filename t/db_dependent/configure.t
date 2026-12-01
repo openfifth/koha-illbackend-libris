@@ -59,7 +59,7 @@ is( $html, 'html', 'The page is output' );
 is( scalar @{ $p->{messages} }, 0, 'No messages when nothing was done' );
 is( scalar @{ $p->{libraries} }, 2, 'Two empty library rows are offered when nothing is configured' );
 my %field = map { $_->{name} => $_ } @{ $p->{fields} };
-ok( $field{ill_itemtype} && $field{disable_cron_hook} && $field{cron_modes}, 'The settings are on the page, including the cron ones' );
+ok( $field{ill_itemtype} && $field{disable_cron_hook} && $field{cron_modes} && $field{close_on_return}, 'The settings are on the page, including the cron ones and close_on_return' );
 is( $field{disable_cron_hook}{section}, 'cron', 'The cron settings are in their own section' );
 ok( !$p->{cron_hook_disabled}, 'The cron hook is shown as enabled by default' );
 

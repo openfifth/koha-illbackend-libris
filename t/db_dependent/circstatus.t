@@ -23,7 +23,7 @@ use Koha::ILL::Request::Attribute;
 use Koha::ILL::Requests;
 use Koha::Items;
 use lib 't/lib';
-use LibrisTestHelper qw( libris_config reset_plugin_state );
+use LibrisTestHelper qw( plugin libris_config reset_plugin_state );
 
 my $schema  = Koha::Database->new->schema;
 my $builder = t::lib::TestBuilder->new;
@@ -97,6 +97,35 @@ my $plugin = Koha::Plugin::Com::OpenFifth::Libris->new( { enable_plugins => 1 } 
 my $result = $plugin->close( { other => { stage => 'commit' }, request => $copy } );
 is( $result->{next}, 'illlist', 'Closing a copy with delete_article_request_on_close goes back to the list' );
 ok( !Koha::ILL::Requests->find( $copy->id ), '... after deleting the request' );
+
+# close_on_return = 0: a returned loan stops at "returned" until staff close it
+plugin()->save_config( { %$config, close_on_return => 0 } );
+my ( $kept, $kept_patron, $kept_biblio, $kept_item ) = make_request('IN_UTL');    # not checked out: it has been returned
+$processor->run( undef, {} );
+my $returned = Koha::ILL::Requests->find( $kept->id );
+is( $returned->status, 'IN_RET', 'With close_on_return 0 a returned loan stops at returned (IN_RET)' );
+is( $returned->borrowernumber, $kept_patron->borrowernumber, '... still with the patron' );
+ok( Koha::Biblios->find( $kept_biblio->biblionumber ) && Koha::Items->find( $kept_item->itemnumber ), '... and the record and item are kept' );
+is( $returned->extended_attributes->find( { type => 'user_id' } )->value, 'secret-id', '... and nothing is anonymised' );
+$processor->run( undef, {} );
+is( status_of( $kept->id ), 'IN_RET', 'A request at returned stays there while close_on_return is 0' );
+
+# ... and is closed once it is turned on (also those left there earlier)
+plugin()->save_config( { %$config, close_on_return => 1 } );
+$processor->run( undef, { dry_run => 1 } );
+is( status_of( $kept->id ), 'IN_RET', 'dry_run does not close it' );
+$processor->run( undef, {} );
+is( status_of( $kept->id ), 'IN_AVSL', 'It is closed when close_on_return is switched on' );
+ok( !Koha::Biblios->find( $kept_biblio->biblionumber ), '... and its record is deleted' );
+
+# A returned request whose item is checked out again is left alone
+plugin()->save_config( { %$config, close_on_return => 0 } );
+my ( $again, $again_patron, undef, $again_item ) = make_request('IN_RET');
+my $again_checkout = checkout( $again_item, $again_patron );
+plugin()->save_config( { %$config, close_on_return => 1 } );
+$processor->run( undef, {} );
+is( status_of( $again->id ), 'IN_RET', 'A returned request that is on loan again is not closed' );
+$again_checkout->delete;
 
 # Anonymous patron is required
 t::lib::Mocks::mock_preference( 'AnonymousPatron', '' );

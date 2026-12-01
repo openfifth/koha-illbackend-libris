@@ -53,6 +53,9 @@ sub run {
     my $plugin = Koha::Plugin::Com::OpenFifth::Libris->new( { enable_plugins => 1 } );
     my $sg = $plugin->status_graph;
 
+    # Close at once when returned, unless close_on_return is 0 (then staff press Avsluta)
+    my $close_on_return = defined $ill_config->{close_on_return} ? $ill_config->{close_on_return} : 1;
+
     my $anon = C4::Context->preference( 'AnonymousPatron' );
     die "You need to set the AnonymousPatron syspref\n" unless $anon;
     say "Anonymous patron: $anon" if $verbose;
@@ -107,7 +110,7 @@ sub run {
                 });
                 $comment->store();
                 # Anonymize and clean up if this was a loan that was just returned
-                if ( $req->status eq 'IN_RET' && !$on_loan ) {
+                if ( $close_on_return && $req->status eq 'IN_RET' && !$on_loan ) {
                     say "Going to anonymize and clean up" if $verbose;
                     my $params = {
                         'other'   => { 'stage' => 'commit' },
@@ -122,6 +125,22 @@ sub run {
 
         }
 
+    }
+
+    # Requests left at "returned" (close_on_return was 0 earlier, or they were migrated there) are
+    # closed once close_on_return is on
+    if ($close_on_return) {
+        my $returned = Koha::ILL::Requests->search( { status => 'IN_RET', backend => 'Libris' } );
+        while ( my $req = $returned->next ) {
+            my $on_loan = $dbh->selectrow_hashref( 'SELECT issue_id FROM issues WHERE borrowernumber = ? AND itemnumber IN ( SELECT itemnumber FROM items WHERE biblionumber = ? )', undef, $req->borrowernumber, $req->biblio_id );
+            next if $on_loan;
+            if ( $options->{dry_run} ) {
+                say "Dry run: would close returned illrequest_id=" . $req->illrequest_id;
+                next;
+            }
+            say "Closing returned illrequest_id=" . $req->illrequest_id if $verbose;
+            $plugin->close( { other => { stage => 'commit' }, request => $req } );
+        }
     }
 
     return;

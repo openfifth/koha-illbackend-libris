@@ -26,6 +26,7 @@ along with the comparison links — do not edit the heading or the links by hand
 - Warnings on the configuration page and in the log about a leftover old backend, the koha-conf setting and the `bm_librisill` plugin.
 - Migration from the `bm_librisill` plugin: import of its settings, and `migrate_from_bm_librisill.pl` to adopt its items as Libris ILL requests (see `docs/migration.pod`).
 - `--dry-run` for all processors.
+- `close_on_return` setting: set to 0 to keep a returned loan at "Återlämnad", with its item in the catalogue, until staff press "Avsluta" (the `bm_librisill` workflow). Requests left at "Återlämnad" are closed when it is switched back on.
 - Unit tests and CI that runs them in KTD, with a code coverage report.
 
 ### Fixed

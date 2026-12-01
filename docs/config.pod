@@ -132,6 +132,14 @@ it can either be closed (record and item deleted, request anonymized) immediatel
 (close_article_request_on_receive = 0). In the latter case, the request must be
 manually closed ("Avslutad").
 
+=item * B<close_on_return> - When a patron returns a loan the request goes to
+"Återlämnad" (IN_RET). If this is not set, or 1, the request is closed straight
+away: anonymised, with the item and record deleted. If it is 0, it stays at
+"Återlämnad", in the ILL list and with the item in the catalogue, until staff
+press "Avsluta". Use 0 if items must be sent back to the lending library before
+they are removed. Requests left at "Återlämnad" are closed when the setting is
+changed back to 1.
+
 =item * B<patron_id_field> - The default way to identify a patron in Koha is to
 use the user_id from the Libris data to look up patrons based on cardnumber, but
 with this variable the backend can be told to use e.g. userid or borrowernumber.
