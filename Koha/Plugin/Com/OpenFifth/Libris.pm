@@ -26,6 +26,7 @@ use LWP::Simple;
 use HTTP::Request;
 use Data::Dumper;
 use File::Basename qw( dirname );
+use URI::Escape qw( uri_escape_utf8 );
 use Koha::AuthorisedValues;
 use Koha::ItemTypes;
 use Koha::Libraries;
@@ -224,6 +225,7 @@ sub configure {
 
     $template->param(
         fields      => \@fields,
+        cron_hook_disabled => $config->{disable_cron_hook} ? 1 : 0,
         libraries   => \@libs,
         advanced    => encode_json_pretty( { map { $_ => $config->{$_} } grep { defined $config->{$_} } @ADVANCED_KEYS } ),
         messages    => \@messages,
@@ -266,7 +268,8 @@ sub config_fields {
         { name => 'item_homebranch_equals_ill_branch', type => 'bool', label => 'Item homebranch is the ILL branch', help => 'Otherwise the patron\'s library is used.' },
         { name => 'recordid_limit',        type => 'int',      label => 'Record ID limit',             help => 'Die if more than this many copies of a record already exist (default 100).' },
         { name => 'date_due_period',       type => 'choice',   label => 'Due date source',             help => 'Which Libris loan period becomes the due date.', options => [ 'due_date_guar', 'due_date_max' ] },
-        { name => 'cron_modes',            type => 'list',     label => 'Modes fetched by the cron hook', help => 'Comma separated Libris modes (recent, incoming, may_reserve, notfullfilled, delivered, outgoing) that cronjob_nightly imports for every sigil. Default: outgoing.' },
+        { name => 'disable_cron_hook',     type => 'bool',     section => 'cron', label => 'Disable the plugin cron hook', help => 'Yes if you run the processors from your own crontab lines (process_ill_backend_wide_processors.pl), so plugins_nightly.pl does not run them a second time. Default: No (the hook runs).' },
+        { name => 'cron_modes',            type => 'list',     section => 'cron', label => 'Modes fetched by the cron hook', help => 'Comma separated Libris modes (recent, incoming, may_reserve, notfullfilled, delivered, outgoing) that the hook imports for every sigil. Default: outgoing.' },
         { name => 'libris_api_url',        type => 'text',     label => 'Libris API URL (optional)',   help => 'Override the Libris ILL API base URL, e.g. for testing.' },
     ];
 }
@@ -433,7 +436,7 @@ sub environment_warnings {
     if ( _bm_plugin_data() ) {
         push @warnings,
             "The bm_librisill plugin is installed. It imports and answers the same Libris requests. "
-            . "Migrate with tools/migrate_from_bm_librisill.pl, then disable the plugin.";
+            . "Migrate with Koha/Plugin/Com/OpenFifth/Libris/tools/migrate_from_bm_librisill.pl, then disable the plugin.";
     }
     return \@warnings;
 }
@@ -762,12 +765,16 @@ configured sigil, then C<Refresh>, then C<CircStatus>. A failing step is logged
 and does not stop the next. C<Reminders> is left out because it should run once
 a day; run it with C<process_ill_backend_wide_processors.pl --processor Reminders>.
 
-A lock prevents overlapping runs.
+A lock prevents overlapping runs. The hook does nothing if C<disable_cron_hook> is
+set on the configuration page.
 
 =cut
 
 sub cronjob_nightly {
     my ($self) = @_;
+
+    # Switched off on the configuration page, e.g. when the processors run from their own crontab lines
+    return if $self->get_config->{disable_cron_hook};
 
     require Koha::Script;
     require Try::Tiny;
@@ -1415,6 +1422,9 @@ sub receive {
         $request->extended_attributes->find({ 'type' => 'active_library' })->update({ 'value' => $params->{ 'other' }->{ 'active_library' } });
         $request->store;
 
+        # The patron may have been changed on the form: fees and messages are for the new one
+        $patron = Koha::Patrons->find({ borrowernumber => $request->borrowernumber });
+
         # Charge patron, if requested
         if ( $params->{ 'other' }->{ 'ill_charge' } && length( $params->{ 'other' }->{ 'ill_charge' } ) > 0 ) {
             my $fee = $params->{ 'other' }->{ 'ill_charge' };
@@ -1675,11 +1685,12 @@ sub upsert_receiving_library {
         zipcode      => $lib_data->{'zip_code'},
     };
 
-    if ( $library && $ill_config->{ 'update_library_data' } && $ill_config->{ 'update_library_data' } == 1 ) {
-        # say "*** Updating existing library" if $verbose;
-        $library->update( $new_library_data );
+    if ( $library ) {
+        # Already saved: only change it if update_library_data says so
+        if ( $ill_config->{ 'update_library_data' } && $ill_config->{ 'update_library_data' } == 1 ) {
+            $library->update( $new_library_data );
+        }
     } else {
-        # say "*** Inserting new library" if $verbose;
         $library = Koha::Patron->new( $new_library_data )->store();
     }
 
@@ -1698,8 +1709,8 @@ sub upsert_record {
 
     # Get the record
     my $record;
-    if ( $libris_req->{ 'bib_id' } =~ m/^BIB/i ) { 
-        # There is no Libris record identifier, bib_id = "BIB" + request_id. Create a mininal record
+    if ( !$libris_req->{ 'bib_id' } || $libris_req->{ 'bib_id' } =~ m/^BIB/i ) { 
+        # There is no Libris record identifier (empty, or bib_id = "BIB" + request_id). Create a mininal record
         $record = get_record_from_request( $libris_req );
     } else {
         # Looks like we have a Libris record ID, so get the record and save it
@@ -1978,14 +1989,14 @@ sub userid2borrower {
 
     # If we do not have a patron yet, and patron_id_attributes is set, use the
     # attributes to look for the patron.
-    if ( !$patron && defined $ill_config->{ 'patron_id_attributes' } ) {
+    if ( !$patron && ref $ill_config->{ 'patron_id_attributes' } eq 'ARRAY' && @{ $ill_config->{ 'patron_id_attributes' } } ) {
 
         my @cond;
         my @needles;
         # Build the WHERE part of the query
         foreach my $attr ( @{ $ill_config->{ 'patron_id_attributes' } } ) {
-            push @cond, "(code = '$attr' AND attribute = ?)";
-            push @needles, $user_id;
+            push @cond, "(code = ? AND attribute = ?)";
+            push @needles, $attr, $user_id;
         }
         my $where = join( " OR ", @cond );
 
@@ -2125,13 +2136,14 @@ sub respond {
 
     if ( $stage && $stage eq 'response' ) { 
 
-        warn "Going to update request";
         # &response_id=2&added_response=Test&may_reserve=0
-        my $response_id    = $params->{other}->{response_id};
-        my $added_response = $params->{other}->{added_response};
-        my $may_reserve    = $params->{other}->{may_reserve};
-        my $extra_content  = "&response_id=$response_id&added_response=$added_response&may_reserve=$may_reserve";
-        warn $extra_content;
+        my $response_id    = $params->{other}->{response_id}    // '';
+        my $added_response = $params->{other}->{added_response} // '';
+        my $may_reserve    = $params->{other}->{may_reserve}    // '';
+        # The free text must be escaped, or an & or = in it would corrupt the form data
+        my $extra_content  = join '', map { "&$_->[0]=" . uri_escape_utf8( $_->[1] ) }
+            ( [ response_id => $response_id ], [ added_response => $added_response ], [ may_reserve => $may_reserve ] );
+        warn "Extra content for the Libris response: $extra_content\n" if $ENV{LIBRIS_DEBUG};
         my $res = _update_libris( $request, 'response', $extra_content );
 
         if ( $res->is_success ) {
@@ -2217,6 +2229,7 @@ sub _save_due_date {
 sub _update_libris {
 
     my ( $request, $action, $extra_content ) = @_;
+    $extra_content //= '';
 
     my $orderid = $request->orderid;
     if ( $ENV{LIBRIS_DEBUG} ) { warn "*** orderid: $orderid"; }
@@ -2274,7 +2287,7 @@ sub _update_libris {
         # Update the request in the database
         # FIXME Create a proper sub for updating data
         $request->status( $direction . '_' . translate_status( $new_data->{'ill_requests'}->[0]->{'status'} ) );
-        $request->extended_attributes->find({ type => 'last_modified' })->value( $new_data->{'ill_requests'}->[0]->{'last_modified'} );
+        insert_or_update_attribute( $request, 'last_modified', $new_data->{'ill_requests'}->[0]->{'last_modified'} );
         $request->store;
 
     } else {
@@ -2493,7 +2506,6 @@ sub confirm {
 
     if ( $stage && $stage eq 'response' ) {
 
-        warn "Going to update request";
         # FIXME Do the actual update here
 
         # -> create response.

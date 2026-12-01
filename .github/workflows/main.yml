@@ -1,0 +1,232 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - plugin-backend
+    tags:
+      - 'v*.*.*'
+  pull_request:
+    branches:
+      - main
+      - plugin-backend
+  schedule:
+    - cron: "0 6 1,15 * *"
+
+env:
+  # The backend only needs the community ILL module, so test against the community tree.
+  KOHA_REPO: https://git.koha-community.org/Koha-community/Koha.git
+  KOHA_BRANCH: 25.11.x
+  KOHA_IMAGE: "25.11"
+  # The build fails if the total code coverage (average of the coverage criteria) drops below this.
+  COVERAGE_MIN: "75"
+
+jobs:
+  guard:
+    name: Skip duplicate release run
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: Checkout plugin code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Detect release-tag companion push
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          # `npm run release:*` pushes the version-bump commit on main and its
+          # release tag together (`--follow-tags`). GitHub fires a separate
+          # push event per ref updated, so without this guard the same commit
+          # gets tested twice. Skip the branch-push copy when this exact commit
+          # already carries a release tag; the tag-triggered run still runs.
+          if [ "$EVENT_NAME" = "push" ] && [[ "$EVENT_REF" == refs/heads/* ]] && git tag --points-at HEAD | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Commit already covered by a tag-triggered run; skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  unit_tests:
+    name: Lint, unit tests and coverage
+    needs: guard
+    if: needs.guard.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout plugin code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up environment variables
+        run: |
+          IFS='/' read -r -a parts <<< "$GITHUB_REPOSITORY"
+          GITHUB_REPO="${parts[1]}"
+          echo "GITHUB_REPO=$GITHUB_REPO" >> $GITHUB_ENV
+          echo "PLUGINS_DIR=$(pwd)/.." >> $GITHUB_ENV
+          echo "SYNC_REPO=$(pwd)/../kohaclone" >> $GITHUB_ENV
+
+      - name: Check out Koha
+        run: |
+          cd ..
+          git clone --branch "$KOHA_BRANCH" --single-branch --depth 1 "$KOHA_REPO" kohaclone
+
+      - name: Install koha-testing-docker
+        run: |
+          cd ..
+          git clone https://gitlab.com/koha-community/koha-testing-docker.git
+          cd koha-testing-docker
+          cp env/defaults.env .env
+          echo "$(pwd)/bin" >> $GITHUB_PATH
+
+      - name: Launch KTD instance with plugins support
+        run: |
+          sudo sysctl -w vm.max_map_count=262144
+          cd ../koha-testing-docker
+          export LOCAL_USER_ID=$(id -u)
+          export KTD_HOME=$(pwd)
+          export SKIP_L10N=yes
+          ktd --name libris --plugins up -d
+
+      - name: Wait for KTD to be ready
+        run: |
+          export KTD_HOME=$(pwd)/../koha-testing-docker
+          ktd --name libris --wait-ready 240
+
+      - name: Install plugins in KTD
+        run: |
+          export KTD_HOME=$(pwd)/../koha-testing-docker
+          ktd --name libris --shell --run "cd /kohadevbox/koha && perl misc/devel/install_plugins.pl"
+
+      - name: Lint (syntax and POD)
+        run: |
+          export KTD_HOME=$(pwd)/../koha-testing-docker
+          ktd --name libris --shell --run "
+            cd /kohadevbox/plugins/$GITHUB_REPO &&
+            export PERL5LIB=\$PERL5LIB:. &&
+            status=0 &&
+            for f in \$(find Koha dev -name '*.pm' -o -name '*.pl'); do perl -c \$f || status=1; done &&
+            podchecker docs/*.pod README.pod || status=1 &&
+            exit \$status
+          "
+
+      - name: Run plugin tests
+        run: |
+          export KTD_HOME=$(pwd)/../koha-testing-docker
+          ktd --name libris --shell --run "
+            cd /kohadevbox/plugins/$GITHUB_REPO &&
+            export KOHA_PLUGIN_DIR=\$(pwd) &&
+            export PERL5LIB=\$PERL5LIB:. &&
+            { [ ! -f cpanfile ] || sudo cpanm --notest --installdeps . ; } &&
+            sudo cpanm --notest TAP::Harness::JUnit &&
+            JUNIT_OUTPUT_FILE=junit.xml prove -v -r -s t/ --harness=TAP::Harness::JUnit
+          "
+
+      - name: Publish test results
+        uses: EnricoMi/publish-unit-test-result-action@7622c5bf3d112a72ab4fa3951c2aa5723d8ab92d # v2
+        if: always()
+        with:
+          files: |
+            junit.xml
+          check_name: "Test Results (Koha ${{ env.KOHA_BRANCH }})"
+
+      - name: Code coverage
+        run: |
+          export KTD_HOME=$(pwd)/../koha-testing-docker
+          ktd --name libris --shell --run "
+            cd /kohadevbox/plugins/$GITHUB_REPO &&
+            export PERL5LIB=\$PERL5LIB:. &&
+            sudo cpanm --notest Devel::Cover &&
+            cover -delete &&
+            HARNESS_PERL_SWITCHES='-MDevel::Cover=-ignore,^t/,-select,^Koha/Plugin' prove -r t/ &&
+            cover -report text -report html_basic > coverage.txt
+          "
+          TOTAL=$(awk '/^Total/ { print $NF; exit }' coverage.txt)
+          {
+            echo '## Code coverage'
+            echo "Total: **${TOTAL}%** (minimum ${COVERAGE_MIN}%)"
+            echo '```'
+            sed -n '/^File/,/^Total/p' coverage.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Total coverage: ${TOTAL}% (minimum ${COVERAGE_MIN}%)"
+          awk -v t="$TOTAL" -v m="$COVERAGE_MIN" 'BEGIN { exit !(t + 0 >= m + 0) }' || { echo "::error::Code coverage ${TOTAL}% is below the minimum ${COVERAGE_MIN}%"; exit 1; }
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: |
+            cover_db/
+            coverage.txt
+          if-no-files-found: ignore
+
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          export KTD_HOME=$(pwd)/../koha-testing-docker
+          echo "=== KTD instance status ==="
+          ktd --name libris --list || true
+          echo "=== Koha error logs ==="
+          ktd --name libris --shell --run "tail -50 /var/log/koha/kohadev/plack-intranet-error.log" || true
+          echo "=== Container logs ==="
+          docker logs libris-koha-1 --tail 50 || true
+
+      - name: Cleanup KTD instance
+        if: always()
+        run: |
+          export KTD_HOME=$(pwd)/../koha-testing-docker
+          ktd --name libris down || true
+
+  release:
+    needs: unit_tests
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: read
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Read package.json
+        id: package
+        run: |
+          echo "plugin_path=$(jq -r '.plugin.pm_path' package.json)" >> $GITHUB_OUTPUT
+
+      - name: Build Koha Plugin kpz artifact
+        id: kpz
+        uses: "bywatersolutions/github-action-koha-plugin-create-kpz@356e82e61de0403abd68d76b47a253f245efe1fd" # v3
+        with:
+          release-version: ${{ github.ref_name }}
+          release-name: ${{ github.event.repository.name }}
+          minimum-version: ${{ env.KOHA_IMAGE }}
+          plugin-module: ${{ steps.package.outputs.plugin_path }}
+
+      - name: Create Release
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
+        with:
+          files: |
+            ${{ steps.kpz.outputs.filename }}
+            CHANGELOG.md
+          generate_release_notes: true

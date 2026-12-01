@@ -1,0 +1,120 @@
+#!/usr/bin/perl
+
+=pod
+
+=head1 configure
+
+The configuration page: saving, rejecting bad input, the import buttons, and
+what is shown. The template and the output are mocked.
+
+=cut
+
+use Modern::Perl;
+use utf8;
+use CGI;
+use Test::More;
+use Test::MockModule;
+
+use t::lib::TestBuilder;
+use Koha::Database;
+use lib 't/lib';
+use LibrisTestHelper qw( plugin libris_config reset_plugin_state );
+
+my $schema  = Koha::Database->new->schema;
+my $builder = t::lib::TestBuilder->new;
+$schema->storage->txn_begin;
+reset_plugin_state();
+
+my $ns = 'Koha::Plugin::Com::OpenFifth::Libris';
+
+# A template that remembers what it was given
+{
+    package FakeTemplate;
+    sub new    { bless { params => {} }, shift }
+    sub param  { my ( $self, %p ) = @_; @{ $self->{params} }{ keys %p } = values %p; return }
+    sub output { 'html' }
+}
+my ( $template, $html );
+my $base = Test::MockModule->new('Koha::Plugins::Base');
+$base->redefine( get_template => sub { $template = FakeTemplate->new } );
+$base->redefine( output_html  => sub { $html = $_[1] } );
+
+my $plugin = plugin();
+my $legacy_file;
+my $mod = Test::MockModule->new($ns);
+$mod->redefine( _legacy_config_file => sub { $legacy_file } );
+
+sub configure {
+    my (%form) = @_;
+    my $cgi = CGI->new;
+    $cgi->param( $_ => ref $form{$_} ? @{ $form{$_} } : $form{$_} ) for keys %form;
+    $plugin->{cgi} = $cgi;
+    $plugin->configure;
+    return $template->{params};
+}
+
+# --- The form
+my $p = configure();
+is( $html, 'html', 'The page is output' );
+is( scalar @{ $p->{messages} }, 0, 'No messages when nothing was done' );
+is( scalar @{ $p->{libraries} }, 2, 'Two empty library rows are offered when nothing is configured' );
+my %field = map { $_->{name} => $_ } @{ $p->{fields} };
+ok( $field{ill_itemtype} && $field{disable_cron_hook} && $field{cron_modes}, 'The settings are on the page, including the cron ones' );
+is( $field{disable_cron_hook}{section}, 'cron', 'The cron settings are in their own section' );
+ok( !$p->{cron_hook_disabled}, 'The cron hook is shown as enabled by default' );
+
+# --- Saving
+my $unknown = $builder->build_object( { class => 'Koha::Patrons' } );
+$p = configure(
+    op => 'cud-save', lib_sigil => [ 'Tst', 'Abc', '' ], lib_key => [ 'k1', 'k2', '' ],
+    cfg_unknown_patron => $unknown->borrowernumber, cfg_ill_callnumber => 'Fjärrlån', cfg_disable_cron_hook => '1', cfg_cron_modes => 'outgoing, recent',
+    advanced => '{"subfields_for_942":{"n":1}}',
+);
+is_deeply( $p->{messages}, ['Configuration saved.'], 'Saving gives a message' );
+my $saved = plugin()->get_config;
+is_deeply( $saved->{libraries}, { Tst => { libris_key => 'k1' }, Abc => { libris_key => 'k2' } }, 'The libraries are saved' );
+is( $saved->{ill_callnumber}, 'Fjärrlån', 'Settings are saved' );
+is( $saved->{disable_cron_hook}, 1, 'The cron hook can be disabled' );
+is_deeply( $saved->{cron_modes}, [ 'outgoing', 'recent' ], '... and its modes chosen' );
+is_deeply( $saved->{subfields_for_942}, { n => 1 }, 'The advanced JSON is saved' );
+ok( $p->{cron_hook_disabled}, 'The page then shows the cron hook as disabled' );
+is( ( grep { $_->{sigil} eq 'Abc' } @{ $p->{libraries} } ) + 0, 1, 'The saved libraries are shown again' );
+like( $p->{advanced}, qr/subfields_for_942/, '... and the advanced settings' );
+
+# --- Bad input is not saved
+my $before = plugin()->get_config;
+$p = configure( op => 'cud-save', lib_sigil => ['Tst'], lib_key => [''] );
+like( $p->{errors}[0], qr/needs both a sigil and a Libris API key/, 'A library without a key is an error' );
+is_deeply( plugin()->get_config, $before, '... and nothing is saved' );
+$p = configure( op => 'cud-save', lib_sigil => ['Tst'], lib_key => ['k'], advanced => '{not json' );
+like( $p->{errors}[0], qr/not valid JSON/, 'Broken JSON is an error' );
+$p = configure( op => 'cud-save', lib_sigil => ['Tst'], lib_key => ['k'], cfg_unknown_patron => 'abc' );
+like( $p->{errors}[0], qr/must be a number/, 'A number field must be a number' );
+is_deeply( plugin()->get_config, $before, 'Still nothing saved' );
+
+# --- Import buttons
+$legacy_file = undef;
+$p = configure( op => 'cud-import-legacy' );
+like( $p->{errors}[0], qr/Could not import the legacy configuration/, 'Importing a legacy file fails clearly when there is none' );
+$p = configure( op => 'cud-import-bm' );
+like( $p->{errors}[0], qr/Could not import from the bm_librisill plugin/, 'Importing bm_librisill settings fails clearly when there are none' );
+
+$schema->resultset('PluginData')->create( { plugin_class => 'Koha::Plugin::Com::BM::BM_librisill', plugin_key => 'apikeys', plugin_value => "New : newkey\n" } );
+$p = configure( op => 'cud-import-bm' );
+like( $p->{messages}[0], qr/Imported and saved the settings from the bm_librisill/, 'bm_librisill settings are imported' );
+is( plugin()->get_config->{libraries}{New}{libris_key}, 'newkey', '... and saved' );
+ok( ( grep {/bm_librisill plugin is installed/} @{ $p->{warnings} } ), 'The page warns that bm_librisill is still installed' );
+
+# --- install, upgrade, uninstall
+my @warnings;
+{
+    local $SIG{__WARN__} = sub { push @warnings, @_ };
+    ok( $plugin->install, 'install succeeds' );
+    ok( $plugin->upgrade, 'upgrade succeeds' );
+}
+like( "@warnings", qr/Libris ILL backend: .*bm_librisill/, 'Leftovers are written to the log on install and upgrade' );
+ok( $plugin->retrieve_data('last_upgraded'), 'upgrade records when it ran' );
+ok( $plugin->uninstall, 'uninstall succeeds' );
+
+$schema->storage->txn_rollback;
+done_testing();

@@ -56,6 +56,12 @@ data. There is also one setting that only the plugin has:
 
 =over 4
 
+=item * B<disable_cron_hook> - Set to 1 if the processors are run from your own
+crontab lines (see F<docs/cron.pod>), so the plugin's C<cronjob_nightly> hook does
+nothing. Default: not set, the hook runs.
+
+=item * B<cron_modes> - Libris modes the hook fetches (list, default C<outgoing>).
+
 =item * B<libris_api_url> - Base URL of the Libris ILL API, if it should not be
 the production one (for example for a test system).
 

@@ -1,2 +1,11 @@
+
+# Build and test output
+coverage/
+cover_db/
+junit.xml
+*.kpz
+# Node
+node_modules/
+npm-debug.log*
 .playwright-mcp/
 .remember/

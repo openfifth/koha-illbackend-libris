@@ -46,9 +46,61 @@
         </fieldset>
 
         <fieldset class="rows">
+            <legend>Cron</legend>
+            <p>
+                The plugin cron hook (<code>plugins_nightly.pl -m name=Libris</code>) is
+                <strong>[% IF cron_hook_disabled %]disabled[% ELSE %]enabled[% END %]</strong>.
+                See <code>docs/cron.pod</code>.
+            </p>
+            <ol>
+            [% FOREACH f IN fields %][% NEXT UNLESS f.section == 'cron' %]
+                <li>
+                    <label for="cfg_[% f.name | html %]">[% f.label | html %]:</label>
+                    [% IF f.type == 'itemtype' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            [% FOREACH i IN itemtypes %]<option value="[% i.itemtype | html %]"[% IF i.itemtype == f.value %] selected[% END %]>[% i.itemtype | html %] ([% i.description | html %])</option>[% END %]
+                        </select>
+                    [% ELSIF f.type == 'branch' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            [% FOREACH b IN branches %]<option value="[% b.branchcode | html %]"[% IF b.branchcode == f.value %] selected[% END %]>[% b.branchname | html %] ([% b.branchcode | html %])</option>[% END %]
+                        </select>
+                    [% ELSIF f.type == 'category' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            [% FOREACH c IN categories %]<option value="[% c.categorycode | html %]"[% IF c.categorycode == f.value %] selected[% END %]>[% c.description | html %] ([% c.categorycode | html %])</option>[% END %]
+                        </select>
+                    [% ELSIF f.type == 'notforloan' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            <option value="0"[% IF f.value == '0' %] selected[% END %]>0</option>
+                            [% FOREACH n IN notforloans %]<option value="[% n.authorised_value | html %]"[% IF n.authorised_value == f.value %] selected[% END %]>[% n.authorised_value | html %] ([% n.lib | html %])</option>[% END %]
+                        </select>
+                    [% ELSIF f.type == 'bool' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            <option value="1"[% IF f.value == '1' %] selected[% END %]>Yes</option>
+                            <option value="0"[% IF f.value == '0' %] selected[% END %]>No</option>
+                        </select>
+                    [% ELSIF f.type == 'choice' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            [% FOREACH o IN f.options %]<option value="[% o | html %]"[% IF o == f.value %] selected[% END %]>[% o | html %]</option>[% END %]
+                        </select>
+                    [% ELSE %]
+                        <input type="text" name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]" value="[% f.value | html %]" size="[% f.type == 'int' ? 8 : 40 %]" />
+                    [% END %]
+                    <div class="hint">[% f.help | html %]</div>
+                </li>
+            [% END %]
+            </ol>
+        </fieldset>
+
+        <fieldset class="rows">
             <legend>Settings</legend>
             <ol>
-            [% FOREACH f IN fields %]
+            [% FOREACH f IN fields %][% NEXT IF f.section == 'cron' %]
                 <li>
                     <label for="cfg_[% f.name | html %]">[% f.label | html %]:</label>
                     [% IF f.type == 'itemtype' %]
@@ -124,7 +176,7 @@
     <p class="hint">
         Imports replace the saved configuration for the keys they provide. To bring
         in-flight requests from bm_librisill, run
-        <code>tools/migrate_from_bm_librisill.pl</code> (see <code>docs/migration.pod</code>).
+        <code>Koha/Plugin/Com/OpenFifth/Libris/tools/migrate_from_bm_librisill.pl</code> (see <code>docs/migration.pod</code>).
     </p>
 </div>
 

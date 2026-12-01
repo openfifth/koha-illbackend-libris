@@ -17,7 +17,6 @@ package Koha::Plugin::Com::OpenFifth::Libris::Processor::Reminders;
 
 use Modern::Perl;
 use utf8;
-use Encode;
 use DateTime;
 
 use Koha::Checkouts;
@@ -78,7 +77,8 @@ sub run {
             type => 'type'
         });
         next unless $type;
-        $type = Encode::encode( 'utf8', $type->value );
+        # Both this and the keys of the reminders setting are character strings
+        $type = $type->value;
 
         next unless exists $reminders->{ $type };
 

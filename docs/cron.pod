@@ -8,7 +8,10 @@ The Libris ILL backend relies on background jobs to gather data from Libris and
 update statuses. The work is done by four I<processors> (classes under
 F<Koha/Plugin/Com/OpenFifth/Libris/Processor/>), which can be run in two ways:
 with Koha's plugin cron job, or one by one with a script. Use one or the other
-for the same job, not both.
+for the same job, not both. If you use the crontab lines of the second way, set
+B<Disable the plugin cron hook> on the plugin's configuration page, so a
+C<plugins_nightly.pl> run elsewhere on the server does not run the same
+processors again.
 
 =head2 The processors
 

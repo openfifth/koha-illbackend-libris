@@ -1,0 +1,73 @@
+# Development
+
+Setup, tests, version management and releases for this plugin.
+
+## Prerequisites
+
+- Node.js and npm (version management and releases only)
+- A Koha Testing Docker (KTD) instance to run the Perl tests: `kd up <name> --plugin $(pwd)`
+  (or `ktd --name <name> --plugins up`)
+
+## Tests
+
+The tests in `t/` need Koha's libraries, so run them inside KTD. Install the
+plugin and run `prove` from the plugin directory:
+
+```bash
+cd /kohadevbox/plugins/koha-illbackend-libris
+export PERL5LIB=$PERL5LIB:.
+prove -r t/
+```
+
+- `t/*.t` are unit tests that need no database.
+- `t/db_dependent/*.t` use the Koha database, in a transaction that is rolled back. They start from a clean plugin state (`reset_plugin_state` in `t/lib/LibrisTestHelper.pm`), so they work against a database that already has a saved configuration. The Libris API is never called: tests mock `LWP::UserAgent` or the functions in the plugin that fetch data.
+- Not covered: the configure page template itself, and the search-engine lookups (`recordid2biblionumber`, `count_recordid`).
+- Code coverage (needs `Devel::Cover`): `cover -delete; HARNESS_PERL_SWITCHES=-MDevel::Cover=-select,Koha/Plugin prove -r t/; cover -report text`
+
+When you change the methods a plugin has (for example by adding `cronjob_nightly`),
+run `misc/devel/install_plugins.pl` once, since Koha caches them.
+
+### Testing against a fake Libris
+
+Set `libris_api_url` on the configuration page to a local HTTP server that
+answers the Libris ILL API (`/illrequests/<sigil>/outgoing`, `/illrequests/<sigil>/<id>`,
+`/libraries/<sigil>/<code>`), and run `process_ill_backend_wide_processors.pl`
+(see `docs/cron.pod`). Use the container IP rather than the `*.kohadev.home` name
+in a browser, set `SessionRestrictionByIP` to 0 and `ILLModule` to 1.
+
+## Continuous integration
+
+`.github/workflows/main.yml` runs on pushes and pull requests to `main`, on
+version tags, and twice a month:
+
+1. **Lint** - `perl -c` on every module and script, and `podchecker` on the POD.
+2. **Unit tests** - starts KTD with plugins on Koha 25.11, installs the plugin, runs
+   `prove -r t/` with JUnit output, and publishes the results.
+3. **Coverage** - runs the tests again under `Devel::Cover`, adds a summary to
+   the run, uploads the HTML report as an artifact, and fails if the total is below
+   `COVERAGE_MIN` (75% in `main.yml`; it was 84% when this was added). Raise the
+   floor when coverage goes up.
+4. **Release** (version tags only) - builds the `.kpz` and creates a GitHub release
+   with it and `CHANGELOG.md`.
+
+## Releases
+
+Releases are cut from `main`. Put user-visible changes under `[Unreleased]` in
+`CHANGELOG.md` as you work, then:
+
+```bash
+npm run release:patch   # 1.0.0 -> 1.0.1
+npm run release:minor   # 1.0.0 -> 1.1.0
+npm run release:major   # 1.0.0 -> 2.0.0
+```
+
+Before touching any files, the script checks that you are on `main`, the working
+tree is clean, and local `main` is not behind `origin/main`. It then bumps the
+version in `package.json` and in `$VERSION` in the plugin, promotes `[Unreleased]`
+in `CHANGELOG.md` to a dated section, commits, tags `vX.Y.Z` and pushes with the
+tag. The workflow builds the `.kpz` from the tag.
+
+`npm run version:patch|minor|major` only bumps the version, without committing.
+
+The old `Base.pm` backend (Koha 22.11 to 24.11) lives on the `master` branch and
+is not released from here.

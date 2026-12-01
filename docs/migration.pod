@@ -66,8 +66,8 @@ options (unknown patron, ILL branch and so on) by hand.
 
 =item 2. B<Items in flight.> Run
 
-  perl tools/migrate_from_bm_librisill.pl --dry-run
-  perl tools/migrate_from_bm_librisill.pl
+  perl Koha/Plugin/Com/OpenFifth/Libris/tools/migrate_from_bm_librisill.pl --dry-run
+  perl Koha/Plugin/Com/OpenFifth/Libris/tools/migrate_from_bm_librisill.pl
 
 For every item of the bm_librisill item type with an order number in its
 non-public note, the script looks the order up in Libris with each configured

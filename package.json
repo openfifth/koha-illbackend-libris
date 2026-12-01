@@ -1,0 +1,22 @@
+{
+  "name": "koha-illbackend-libris",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "plugin": {
+    "module": "Koha::Plugin::Com::OpenFifth::Libris",
+    "pm_path": "Koha/Plugin/Com/OpenFifth/Libris.pm"
+  },
+  "version": "1.0.0",
+  "previous_version": "0.0.0",
+  "scripts": {
+    "version:patch": "node increment_version.js patch | cat",
+    "version:minor": "node increment_version.js minor | cat",
+    "version:major": "node increment_version.js major | cat",
+    "release:patch": "node check_release_ready.js && node increment_version.js patch | cat && PLUGIN_FILE=$(node -p 'require(\"./package.json\").plugin.pm_path') && git add package.json \"$PLUGIN_FILE\" CHANGELOG.md && git commit -m 'chore: bump version' && VERSION=$(node -p 'require(\"./package.json\").version') && git tag -a v$VERSION -m \"Release v$VERSION\" && node ensure_workflows_enabled.js && git push origin main --follow-tags",
+    "release:minor": "node check_release_ready.js && node increment_version.js minor | cat && PLUGIN_FILE=$(node -p 'require(\"./package.json\").plugin.pm_path') && git add package.json \"$PLUGIN_FILE\" CHANGELOG.md && git commit -m 'chore: bump version' && VERSION=$(node -p 'require(\"./package.json\").version') && git tag -a v$VERSION -m \"Release v$VERSION\" && node ensure_workflows_enabled.js && git push origin main --follow-tags",
+    "release:major": "node check_release_ready.js && node increment_version.js major | cat && PLUGIN_FILE=$(node -p 'require(\"./package.json\").plugin.pm_path') && git add package.json \"$PLUGIN_FILE\" CHANGELOG.md && git commit -m 'chore: bump version' && VERSION=$(node -p 'require(\"./package.json\").version') && git tag -a v$VERSION -m \"Release v$VERSION\" && node ensure_workflows_enabled.js && git push origin main --follow-tags"
+  },
+  "description": "Koha ILL backend plugin for Libris ILL (used in Sweden)",
+  "keywords": ["koha", "plugin", "ill", "interlibrary-loan", "libris", "sweden"],
+  "author": "Open Fifth"
+}
