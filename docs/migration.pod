@@ -22,7 +22,7 @@ Even so, the old files should be removed:
 =item * the old C<Koha/Illbackends/Libris> directory,
 
 =item * any cron jobs and wrapper scripts that run the old C<cron/*.pl> scripts
-(use the ones in the plugin instead, see F<docs/cron.pod>), and
+(use the plugin's cron job or its processor script instead, see F<docs/cron.pod>), and
 
 =item * C<E<lt>libris_configE<gt>> in koha-conf.xml, once the settings have been
 imported.

@@ -266,6 +266,7 @@ sub config_fields {
         { name => 'item_homebranch_equals_ill_branch', type => 'bool', label => 'Item homebranch is the ILL branch', help => 'Otherwise the patron\'s library is used.' },
         { name => 'recordid_limit',        type => 'int',      label => 'Record ID limit',             help => 'Die if more than this many copies of a record already exist (default 100).' },
         { name => 'date_due_period',       type => 'choice',   label => 'Due date source',             help => 'Which Libris loan period becomes the due date.', options => [ 'due_date_guar', 'due_date_max' ] },
+        { name => 'cron_modes',            type => 'list',     label => 'Modes fetched by the cron hook', help => 'Comma separated Libris modes (recent, incoming, may_reserve, notfullfilled, delivered, outgoing) that cronjob_nightly imports for every sigil. Default: outgoing.' },
         { name => 'libris_api_url',        type => 'text',     label => 'Libris API URL (optional)',   help => 'Override the Libris ILL API base URL, e.g. for testing.' },
     ];
 }
@@ -736,7 +737,64 @@ sub new_ill_backend {
     my ( $self, $params ) = @_;
     $self->{_logger} = $params->{logger} if $params->{logger};
     $self->{_config} = $params->{config} if $params->{config};
+
+    # Run by process_ill_backend_wide_processors.pl, see Processor/*.pm
+    require Koha::Plugin::Com::OpenFifth::Libris::Processor::Import;
+    require Koha::Plugin::Com::OpenFifth::Libris::Processor::Refresh;
+    require Koha::Plugin::Com::OpenFifth::Libris::Processor::CircStatus;
+    require Koha::Plugin::Com::OpenFifth::Libris::Processor::Reminders;
+    $self->{backend_wide_processors} = [
+        Koha::Plugin::Com::OpenFifth::Libris::Processor::Import->new,
+        Koha::Plugin::Com::OpenFifth::Libris::Processor::Refresh->new,
+        Koha::Plugin::Com::OpenFifth::Libris::Processor::CircStatus->new,
+        Koha::Plugin::Com::OpenFifth::Libris::Processor::Reminders->new,
+    ];
     return $self;
+}
+
+=head3 cronjob_nightly
+
+Hook run by Koha's C<plugins_nightly.pl>. Despite the name it runs as often as
+the crontab says: C<plugins_nightly.pl -m name=Libris> runs only this plugin.
+It runs the processors that keep requests in step with Libris, in this order:
+C<Import> once for every mode in C<cron_modes> (default C<outgoing>) for every
+configured sigil, then C<Refresh>, then C<CircStatus>. A failing step is logged
+and does not stop the next. C<Reminders> is left out because it should run once
+a day; run it with C<process_ill_backend_wide_processors.pl --processor Reminders>.
+
+A lock prevents overlapping runs.
+
+=cut
+
+sub cronjob_nightly {
+    my ($self) = @_;
+
+    require Koha::Script;
+    require Try::Tiny;
+    my $script = Koha::Script->new( { script => 'libris_cronjob_nightly', lock_name => 'libris_cronjob_nightly' } );
+    my $locked = eval { $script->lock_exec; 1 };
+    if ( !$locked ) {
+        warn "Libris ILL backend: the previous cron run is still running, skipping this one\n";
+        return;
+    }
+
+    my $config = $self->get_config;
+    unless ( %$config && $config->{libraries} ) {
+        warn "Libris ILL backend: not configured, nothing to do\n";
+        return;
+    }
+    my @modes = @{ $config->{cron_modes} || ['outgoing'] };
+
+    my @processors = @{ ( $self->new_ill_backend( {} ) )->{backend_wide_processors} };
+    my %processor  = map { $_->{name} => $_ } @processors;
+
+    my @steps = ( ( map { [ Import => { mode => $_ } ] } @modes ), [ Refresh => {} ], [ CircStatus => {} ] );
+    foreach my $step (@steps) {
+        my ( $name, $options ) = @$step;
+        eval { $processor{$name}->run( undef, $options ); 1 }
+            or warn "Libris ILL backend: $name" . ( $options->{mode} ? " ($options->{mode})" : '' ) . " failed: $@";
+    }
+    return;
 }
 
 sub name {
@@ -1655,7 +1713,7 @@ sub upsert_record {
         # database. So we check for the number and bail out loudly if we are above
         # it.
         my $count_recordid = count_recordid( $libris_req->{ 'bib_id' }, $ill_config );
-        say "Found $count_recordid occurrences of recordid=" . $libris_req->{ 'bib_id' };
+        say "Found $count_recordid occurrences of recordid=" . $libris_req->{ 'bib_id' } if $ENV{LIBRIS_DEBUG};
         my $recordid_limit = 100; # Default
         if ( defined $ill_config->{ 'recordid_limit' } ) {
             # Use the limit from the config
@@ -1699,11 +1757,11 @@ sub upsert_record {
         $biblionumber = $saved_req->biblio_id;
         # Update record
         ModBiblio( $record, $biblionumber, '' );
-        say "Updated record with biblionumber=$biblionumber";
+        say "Updated record with biblionumber=$biblionumber" if $ENV{LIBRIS_DEBUG};
     } else {
         # Add a new record
         ( $biblionumber, $biblioitemnumber ) = AddBiblio( $record, '' );
-        say "Added new record with biblionumber=$biblionumber";
+        say "Added new record with biblionumber=$biblionumber" if $ENV{LIBRIS_DEBUG};
         my $item_hash = {
             'biblionumber'   => $biblionumber,
             'biblioitemnumber' => $biblioitemnumber,
@@ -1717,9 +1775,9 @@ sub upsert_record {
         if ( defined $item ) {
             $item->store;
             $itemnumber = $item->itemnumber;
-            say "Added new item with itemnumber=$itemnumber and notforloan: " . $item->notforloan;
+            say "Added new item with itemnumber=$itemnumber and notforloan: " . $item->notforloan if $ENV{LIBRIS_DEBUG};
         } else {
-            say "No item added";
+            say "No item added" if $ENV{LIBRIS_DEBUG};
         }
     }
 
@@ -1745,7 +1803,7 @@ sub get_record_from_libris {
        $record->delete_fields( $record->field( $tag ) );
     }
 
-    say $record->as_formatted();
+    if ( $ENV{LIBRIS_DEBUG} ) { say $record->as_formatted(); }
 
     return $record;
 
@@ -1778,7 +1836,7 @@ sub get_record_from_request {
 
     # FIXME Add more fields, especially for articles
 
-    say $record->as_xml();
+    if ( $ENV{LIBRIS_DEBUG} ) { say $record->as_xml(); }
 
     return $record;
 
@@ -1808,7 +1866,7 @@ sub get_data {
 
     # Create a request
     my $url = "$base_url/$fragment";
-    say STDERR "Requesting $url";
+    if ( $ENV{LIBRIS_DEBUG} ) { say STDERR "Requesting $url"; }
     my $request = HTTP::Request->new( GET => $url );
     $request->header( 'api-key' => $libriskey );
 
@@ -2161,11 +2219,11 @@ sub _update_libris {
     my ( $request, $action, $extra_content ) = @_;
 
     my $orderid = $request->orderid;
-    warn "*** orderid: $orderid";
+    if ( $ENV{LIBRIS_DEBUG} ) { warn "*** orderid: $orderid"; }
 
     # Figure out the sigil that the current request is connected to
     my $sigil = $request->extended_attributes->find({ type => 'requesting_library' })->value();
-    warn "Handling request on behalf of $sigil";
+    if ( $ENV{LIBRIS_DEBUG} ) { warn "Handling request on behalf of $sigil"; }
 
     # Get the path to, and read in, the Libris ILL config file
     my $ill_config = load_config();
@@ -2182,7 +2240,7 @@ sub _update_libris {
 
     # Pick out the timestamp
     my $timestamp = $orig_data->{'ill_requests'}->[0]->{'last_modified'};
-    warn "*** timestamp: $timestamp";
+    if ( $ENV{LIBRIS_DEBUG} ) { warn "*** timestamp: $timestamp"; }
 
     ## Make the call back to Libris, to change the status
 
@@ -2192,7 +2250,7 @@ sub _update_libris {
 
     # Create a request
     my $url = api_base_url($ill_config) . "/illrequests/$sigil/$orderid";
-    warn "POSTing to $url";
+    if ( $ENV{LIBRIS_DEBUG} ) { warn "POSTing to $url"; }
     my $req = HTTP::Request->new( 'POST', $url );
     $req->header( 'api-key' => $ill_config->{ 'libris_key' } );
     $req->header( 'Content-Type' => 'application/x-www-form-urlencoded' );
@@ -2207,11 +2265,11 @@ sub _update_libris {
         my $json = $res->content;
         my $new_data = decode_json( $json );
 
-        warn "*** Update action: " . $new_data->{'update_action'};
-        warn "*** Update success: " . $new_data->{'update_success'};
-        warn "*** Update message: " . $new_data->{'update_message'};
-        warn "*** Last modified: " . $new_data->{'ill_requests'}->[0]->{'last_modified'};
-        warn "*** Status: " . $new_data->{'ill_requests'}->[0]->{'status'};
+        if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Update action: " . $new_data->{'update_action'}; }
+        if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Update success: " . $new_data->{'update_success'}; }
+        if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Update message: " . $new_data->{'update_message'}; }
+        if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Last modified: " . $new_data->{'ill_requests'}->[0]->{'last_modified'}; }
+        if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Status: " . $new_data->{'ill_requests'}->[0]->{'status'}; }
 
         # Update the request in the database
         # FIXME Create a proper sub for updating data
@@ -2246,7 +2304,7 @@ sub _get_data_from_libris {
 
     # Create a request
     my $url = "$base_url/$fragment";
-    warn "Requesting $url";
+    if ( $ENV{LIBRIS_DEBUG} ) { warn "Requesting $url"; }
     my $request = HTTP::Request->new( GET => $url );
     $request->header( 'api-key' => $libriskey );
 
@@ -2287,8 +2345,8 @@ sub create {
 
     my $ill_config = load_config();
 
-warn "In create";
-warn Dumper $params;
+if ( $ENV{LIBRIS_DEBUG} ) { warn "In create"; }
+if ( $ENV{LIBRIS_DEBUG} ) { warn Dumper $params; }
 
     my $other = $params->{other};
     my $stage = $other->{stage};
