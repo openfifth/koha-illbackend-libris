@@ -46,7 +46,10 @@ the request is out with the lending libraries, or has been sent on. The status
 comes from Libris, and is updated by Import and Refresh. Other statuses Libris
 may report in the meantime are "Läst" (C<IN_LAST>), "Kan reserveras" (C<IN_KANRES>),
 "Reservation" (C<IN_RES>), "Reserverad" (C<IN_RESAD>), "Negativt svar" (C<IN_NEG>),
-"Makulerad" (C<IN_MAK>) and "Avbeställd" (C<IN_AVBEST>).
+"Makulerad" (C<IN_MAK>), "Avbeställd" (C<IN_AVBEST>) and "Ej avbeställd" (C<IN_EJAVB>).
+The Libris API documentation names most of these, but does not describe them all
+(for example "Kan reserveras"), so what each one means is taken from how
+Libris uses it.
 
 =item 2. B<Ankommen> (C<IN_ANK>) - staff register that the item has arrived
 ("Ankomstregistrera", the receive form, where the patron and the type can
@@ -57,7 +60,9 @@ F<docs/config.pod>) count from this date.
 =item 3. B<Utlånad> (C<IN_UTL>) - the item is checked out to the patron in the
 normal circulation module. The CircStatus processor sees it and updates the
 status. The due date comes from the Libris loan period (B<Due date source>), and
-a loan can be renewed with "Renew" while it is on loan.
+a loan can be renewed with "Renew" while it is on loan. Renewing only
+changes the due date in Koha, and charges the patron if you ask it to: the Libris API
+has no way to renew or extend a loan, so Libris is not told.
 
 =item 4. B<Återlämnad> (C<IN_RET>) - the item is checked in. If B<Close requests
 when returned> is Yes (the default) the request is closed at once, otherwise it
@@ -114,6 +119,12 @@ defined by Libris:
 
 The status that results is the one Libris reports back, for example C<OUT_NEG>
 for "Finns ej", C<OUT_LEV> for "Levererad" and C<OUT_RESAD> for a reservation.
+Libris moves a request on to the next library in line after a response, or sets
+"Negativt svar" if there is none. Others a request to us can get from Libris, which
+are updated by Import and Refresh, are "Reservation" (C<OUT_RES>), "Makulerad"
+(C<OUT_MAK>, a cancellation was accepted), "Avbeställd" (C<OUT_AVBEST>, a request that
+had been read was cancelled) and "Ej avbeställd" (C<OUT_EJAVB>, a cancellation
+was refused).
 
 =item 4. B<Avslutad> (C<OUT_AVSL>) - when the request is done, staff close it
 ("Avsluta") from any of these statuses. It is closed like a borrowed one: the

@@ -176,8 +176,10 @@ the letter to send:
    }
  }
 
-The letters must exist, see L</Notices>. If a letter is missing, an error is
-reported for each request it was meant for. The JSON box holds both structured
+The keys must be C<Lån> and C<Kopia>, and each entry needs C<days_after> (a
+number) and C<letter_code>, or the page is not saved. The letters must exist, see
+L</Notices>: the configuration page warns about a letter that does not, and an
+error is reported for each request it was meant for. The JSON box holds both structured
 settings, and replaces both when saved.
 
 =back
@@ -220,6 +222,10 @@ B<ILLHiddenRequestStatuses> and for reports, are:
  IN_KANRES ... Kan reserveras          OUT_KANRES ... Kan reserveras
  IN_RES ...... Reservation             OUT_RESAD .... Reserverad
  IN_RESAD .... Reserverad              OUT_NEG ...... Negativt svar
+                                       OUT_RES ...... Reservation
+                                       OUT_MAK ...... Makulerad
+                                       OUT_AVBEST ... Avbeställd
+                                       OUT_EJAVB .... Ej avbeställd
                                        OUT_REM ...... Remitterad
                                        OUT_AVSL ..... Avslutad
  IN_LEV ...... Levererad
@@ -234,21 +240,22 @@ B<ILLHiddenRequestStatuses> and for reports, are:
 =head2 Notices
 
 Notices are used when an item arrives, and for reminders. Add them under Tools >
-Notices and slips.
+Notices and slips, in the module B<Interlibrary loans>, for all libraries.
 
 =over 4
 
 =item * B<ILL_ANK_LAN> and B<ILL_ANK_KOPIA> - sent when staff receive a loan
-(B<Lån>) or a copy (B<Kopia>). The codes are fixed, and the module is
-B<Circulation>.
+(B<Lån>) or a copy (B<Kopia>). The codes are fixed. Letters that were created
+under B<Circulation>, as the old backend needed, are still used if there is no
+letter with the code in B<Interlibrary loans>.
 
 =item * The reminder letters - any codes you like, named in the B<reminders>
-setting above. The module is B<Interlibrary loans>.
+setting above.
 
 =back
 
-All notices should be for all libraries, and can be sent by email and printed.
-An example, for B<ILL_ANK_LAN> (the others are alike):
+Letters can be sent by email, SMS and print. An example, for B<ILL_ANK_LAN> (the
+others are alike):
 
   Hej, <<borrowers.firstname>> <<borrowers.surname>>!
 

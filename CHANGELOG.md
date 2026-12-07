@@ -34,6 +34,7 @@ along with the comparison links — do not edit the heading or the links by hand
 - The documentation (`docs/*.pod`) now lives in the plugin directory (`Koha/Plugin/Com/OpenFifth/Libris/docs/`), so it is installed with the `.kpz` and always matches the installed version. The configure page points to it.
 - The documentation was rewritten for the plugin and Koha 25.11: settings grouped as on the configuration page, a full status list, an accurate workflow page for both borrowing and lending, corrected notice and reminder instructions, more reports. The obsolete "Quick fixes" page (Koha bug 23391, fixed in 20.11) was removed.
 - Requests to us can now be closed ("Avsluta", status `OUT_AVSL`), and a request to us with the Libris status "Remitterad" is imported as `OUT_REM` instead of being skipped with a warning.
+- Arrival letters (`ILL_ANK_LAN`, `ILL_ANK_KOPIA`) are now looked up in the Interlibrary loans notice module, like the reminders, with the Circulation module as a fallback so existing letters keep working. The `reminders` setting is validated when saved (keys `Lån` and `Kopia`, `days_after`, `letter_code`), and the configuration page warns about reminder letters that do not exist. Requests to us also get the statuses `OUT_RES`, `OUT_MAK`, `OUT_AVBEST` and `OUT_EJAVB` from Libris.
 
 ### Fixed
 

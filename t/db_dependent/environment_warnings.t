@@ -12,10 +12,11 @@ reported.
 use Modern::Perl;
 use File::Temp qw( tempdir );
 use File::Path qw( make_path );
-use Test::More tests => 7;
+use Test::More tests => 12;
 use Test::MockModule;
 
 use Koha::Database;
+use t::lib::TestBuilder;
 use C4::Context;
 use lib 't/lib';
 use LibrisTestHelper qw( plugin libris_config reset_plugin_state );
@@ -74,5 +75,23 @@ $schema->resultset('PluginData')
 @w = @{ plugin()->environment_warnings };
 is( scalar @w, 1, 'bm_librisill gives one warning' );
 like( $w[0], qr/bm_librisill plugin is installed/, '... saying so' );
+
+# A reminder letter that does not exist
+$schema->resultset('PluginData')->search( { plugin_class => 'Koha::Plugin::Com::BM::BM_librisill' } )->delete;
+my $cfg = libris_config();
+plugin()->save_config( { %$cfg, reminders => { 'Lån' => [ { days_after => 0, letter_code => 'ILL_NOSUCH' } ] } } );
+@w = @{ plugin()->environment_warnings };
+is( scalar @w, 1, 'A reminder letter that does not exist gives a warning' );
+like( $w[0], qr/ILL_NOSUCH.*Lån.*does not exist/, '... naming the letter and the type' );
+my $builder = t::lib::TestBuilder->new;
+$builder->build_object(
+    { class => 'Koha::Notice::Templates', value => { module => 'ill', code => 'ILL_NOSUCH', branchcode => '', lang => 'default', message_transport_type => 'email' } } );
+is_deeply( plugin()->environment_warnings, [], 'It is gone when the letter is created' );
+plugin()->save_config($cfg);
+
+# Arrival letters: the Interlibrary loans module if the letter is there, else Circulation
+is( Koha::Plugin::Com::OpenFifth::Libris::_letter_module('ILL_NOSUCH'), 'ill', 'A letter in the ill module is used from there' );
+$schema->resultset('Letter')->search( { code => 'ILL_NOSUCH' } )->delete;
+is( Koha::Plugin::Com::OpenFifth::Libris::_letter_module('ILL_NOSUCH'), 'circulation', '... else the circulation module is used' );
 
 $schema->storage->txn_rollback;

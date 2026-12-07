@@ -30,6 +30,8 @@ use URI::Escape qw( uri_escape_utf8 );
 use Koha::AuthorisedValues;
 use Koha::ItemTypes;
 use Koha::Libraries;
+use Koha::Notice::Templates;
+use List::Util qw( uniq );
 use Koha::Patron::Categories;
 
 use C4::Biblio qw( AddBiblio ModBiblio DelBiblio );
@@ -425,8 +427,45 @@ sub _config_from_cgi {
         my $parsed = eval { decode_json( _to_bytes($adv) ) };
         return { _error => "Advanced options are not valid JSON: $@" } if $@ || ref $parsed ne 'HASH';
         foreach my $k (@ADVANCED_KEYS) { $config->{$k} = $parsed->{$k} if defined $parsed->{$k} }
+        if ( my $problem = validate_reminders( $config->{reminders} ) ) {
+            return { _error => $problem };
+        }
     }
     return $config;
+}
+
+=head3 validate_reminders
+
+  my $problem = validate_reminders( $config->{reminders} );
+
+Returns a text that says what is wrong with the C<reminders> setting, or undef
+if it is fine (or not set). The keys must be the types of request that the
+Reminders processor looks for, C<Lån> and C<Kopia>, each a list of
+C<days_after> (a number of days) and C<letter_code>. A misspelt key would
+otherwise silently mean no reminders.
+
+=cut
+
+sub validate_reminders {
+    my ($reminders) = @_;
+    return undef unless defined $reminders;
+    return 'reminders must be an object with the keys Lån and Kopia' unless ref $reminders eq 'HASH';
+    my %known = map { $_ => 1 } ( 'Lån', 'Kopia' );
+    foreach my $type ( sort keys %$reminders ) {
+        return "reminders: unknown type '$type', it must be Lån or Kopia" unless $known{$type};
+        my $list = $reminders->{$type};
+        return "reminders: $type must be a list" unless ref $list eq 'ARRAY';
+        foreach my $i ( 0 .. $#$list ) {
+            my $r = $list->[$i];
+            return "reminders: $type number " . ( $i + 1 ) . ' must have days_after and letter_code'
+                unless ref $r eq 'HASH';
+            return "reminders: $type number " . ( $i + 1 ) . ': days_after must be a number of days'
+                unless defined $r->{days_after} && $r->{days_after} =~ /^\d+$/;
+            return "reminders: $type number " . ( $i + 1 ) . ': letter_code is missing'
+                unless defined $r->{letter_code} && length $r->{letter_code};
+        }
+    }
+    return undef;
 }
 
 sub _to_bytes { my ($s) = @_; utf8::encode($s) if utf8::is_utf8($s); return $s }
@@ -545,6 +584,16 @@ sub environment_warnings {
         push @warnings,
             "The bm_librisill plugin is installed. It imports and answers the same Libris requests. "
             . "Migrate with Koha/Plugin/Com/OpenFifth/Libris/tools/migrate_from_bm_librisill.pl, then disable the plugin.";
+    }
+    foreach my $type ( sort keys %{ $self->get_config->{reminders} || {} } ) {
+        my $list = $self->get_config->{reminders}{$type};
+        next unless ref $list eq 'ARRAY';
+        foreach my $code ( uniq map { ref $_ eq 'HASH' ? ( $_->{letter_code} // () ) : () } @$list ) {
+            next if Koha::Notice::Templates->search( { module => 'ill', code => $code } )->count;
+            push @warnings,
+                "The reminder letter $code (for $type) does not exist in the module Interlibrary loans, so no such reminder can be sent. "
+                . "Add it under Tools > Notices and slips.";
+        }
     }
     return \@warnings;
 }
@@ -1290,6 +1339,43 @@ sub status_graph {
             ui_method_icon => 'fa-stop',
         },
 
+        OUT_RES => {
+            prev_actions => [ ],
+            id             => 'OUT_RES',
+            name           => 'Utlån Reservation',
+            ui_method_name => 'Reservation',
+            method         => 'requestitem',
+            next_actions   => [ 'OUT_AVSL' ],
+            ui_method_icon => 'fa-send-o',
+        },
+        OUT_MAK => {
+            prev_actions => [ ],
+            id             => 'OUT_MAK',
+            name           => 'Utlån Makulerad',
+            ui_method_name => 'Makulerad',
+            method         => 'requestitem',
+            next_actions   => [ 'OUT_AVSL' ],
+            ui_method_icon => 'fa-send-o',
+        },
+        OUT_AVBEST => {
+            prev_actions => [ ],
+            id             => 'OUT_AVBEST',
+            name           => 'Utlån Avbeställd',
+            ui_method_name => 'Avbeställd',
+            method         => 'requestitem',
+            next_actions   => [ 'OUT_AVSL' ],
+            ui_method_icon => 'fa-send-o',
+        },
+        OUT_EJAVB => {
+            prev_actions => [ ],
+            id             => 'OUT_EJAVB',
+            name           => 'Utlån Ej avbeställd',
+            ui_method_name => 'Ej avbeställd',
+            method         => 'requestitem',
+            next_actions   => [ 'OUT_AVSL' ],
+            ui_method_icon => 'fa-send-o',
+        },
+
         ### Incoming ###
         IN_REM => {
             prev_actions => [ ],                           # Actions containing buttons
@@ -1656,6 +1742,14 @@ sub close {
 
 }
 
+# Arrival letters belong in the Interlibrary loans module, like the reminders. Sites that
+# made them under Circulation, as the old backend needed, keep working.
+sub _letter_module {
+    my ($code) = @_;
+    return 'ill' if Koha::Notice::Templates->search( { module => 'ill', code => $code } )->count;
+    return 'circulation';
+}
+
 sub receive {
 
     my ( $self, $params ) = @_;
@@ -1832,8 +1926,9 @@ sub receive {
         }
 
         # Prepare email
+        my $letter_module = _letter_module($letter_code);
         my $email =  C4::Letters::GetPreparedLetter (
-            module => 'circulation',
+            module => $letter_module,
             letter_code => $letter_code,
             message_transport_type => 'email',
             branchcode => $patron->branchcode,
@@ -1850,7 +1945,7 @@ sub receive {
         my $sms;
         if ( C4::Context->preference( 'SMSSendDriver' ) ) {
             $sms =  C4::Letters::GetPreparedLetter (
-                module => 'circulation',
+                module => $letter_module,
                 letter_code => $letter_code,
                 message_transport_type => 'sms',
                 branchcode => $patron->branchcode,
