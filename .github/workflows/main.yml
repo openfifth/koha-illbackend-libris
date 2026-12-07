@@ -97,13 +97,26 @@ jobs:
           if [ "$MATRIX_KOHA_VERSION" = "25.11" ]; then
             echo "KOHA_BRANCH=25.11.x" >> $GITHUB_ENV
             echo "KOHA_IMAGE=25.11" >> $GITHUB_ENV
-          elif [ "$MATRIX_KOHA_VERSION" = "main" ]; then
-            echo "KOHA_BRANCH=$KOHA_VERSION_BRANCH" >> $GITHUB_ENV
-            echo "KOHA_IMAGE=main" >> $GITHUB_ENV
-          else
-            echo "KOHA_BRANCH=$KOHA_VERSION_BRANCH" >> $GITHUB_ENV
-            echo "KOHA_IMAGE=$KOHA_VERSION_MAJOR_MINOR" >> $GITHUB_ENV
+            exit 0
           fi
+
+          # The values come from another action's output and go into $GITHUB_ENV, so check their
+          # shape first: a newline in them could otherwise set other environment variables.
+          case "$KOHA_VERSION_BRANCH" in
+            main | [0-9][0-9].[0-9][0-9].x) ;;
+            *) echo "::error::Unexpected Koha branch name from the version action"; exit 1 ;;
+          esac
+          if [ "$MATRIX_KOHA_VERSION" = "main" ]; then
+            KOHA_IMAGE=main
+          else
+            case "$KOHA_VERSION_MAJOR_MINOR" in
+              [0-9][0-9].[0-9][0-9]) ;;
+              *) echo "::error::Unexpected Koha version from the version action"; exit 1 ;;
+            esac
+            KOHA_IMAGE="$KOHA_VERSION_MAJOR_MINOR"
+          fi
+          echo "KOHA_BRANCH=$KOHA_VERSION_BRANCH" >> $GITHUB_ENV
+          echo "KOHA_IMAGE=$KOHA_IMAGE" >> $GITHUB_ENV
 
       - name: Check out Koha
         run: |
