@@ -33,6 +33,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Detect release-tag companion push
         id: check
@@ -73,11 +74,12 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Get Koha Version Branch Name
         id: koha-version
         if: matrix.koha-version != '25.11'
-        uses: "bywatersolutions/github-action-koha-get-version-by-label@v2"
+        uses: "bywatersolutions/github-action-koha-get-version-by-label@5f45fc080d263f557eef16cdbe051c49a8068356" # v2
         with:
           version-label: "${{ matrix.koha-version }}"
 
@@ -233,6 +235,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
