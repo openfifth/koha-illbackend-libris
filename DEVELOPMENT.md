@@ -35,6 +35,15 @@ answers the Libris ILL API (`/illrequests/<sigil>/outgoing`, `/illrequests/<sigi
 (see `Koha/Plugin/Com/OpenFifth/Libris/docs/cron.pod`). Use the container IP rather than the `*.kohadev.home` name
 in a browser, set `SessionRestrictionByIP` to 0 and `ILLModule` to 1.
 
+## Documentation
+
+The documentation is POD in `Koha/Plugin/Com/OpenFifth/Libris/docs/`, so it is installed with the `.kpz`
+and always matches the version. The plugin shows it in the staff client (the plugin list, Actions, Run tool):
+`render_doc` turns a page into HTML with `Pod::Simple::XHTML` and turns the references between pages
+(`F<docs/cron.pod>`) into links. To add a page, add the file and an entry to `@DOC_PAGES` in `Libris.pm`.
+POD rather than Markdown, because `Pod::Simple` is part of Perl and Koha has no Markdown renderer to rely
+on. `README.md`, `CHANGELOG.md` and this file are Markdown. Check POD with `podchecker`.
+
 ## Continuous integration
 
 `.github/workflows/main.yml` runs on pushes and pull requests to `main` (and

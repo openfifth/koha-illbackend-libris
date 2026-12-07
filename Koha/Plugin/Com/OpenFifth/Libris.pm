@@ -253,6 +253,98 @@ sub configure {
     $self->output_html( $template->output() );
 }
 
+=head2 Documentation viewer
+
+The documentation is POD files in the plugin's F<docs> directory (so it is
+installed with the .kpz). The plugin has a C<tool> method, which gives it a "Run
+tool" action in Koha's plugin list, that shows it as HTML.
+
+=cut
+
+# The pages that can be viewed: name used in the URL, title, file in docs/, what it is about
+our @DOC_PAGES = (
+    [ config     => 'Configuration', 'config.pod',     'Every setting, and the YAML of the old backend.' ],
+    [ cron       => 'Cronjobs',      'cron.pod',       'Running the import, refresh, circulation sync and reminders.' ],
+    [ migration  => 'Migration',     'migration.pod',  'Moving from the old backend or from bm_librisill.' ],
+    [ flow       => 'Workflow',      'flow.pod',       'The Libris ILL workflow and how it maps to statuses.' ],
+    [ reports    => 'Reports',       'reports.pod',    'Reports to save in the Reports module.' ],
+    [ quickfixes => 'Quick fixes',   'quickfixes.pod', 'Fixes for Koha that are not in Koha itself yet.' ],
+);
+
+=head3 docs_pages
+
+The list of viewable documentation pages, each a hashref with C<name>, C<title>,
+C<file> and C<summary>.
+
+=cut
+
+sub docs_pages {
+    return map { +{ name => $_->[0], title => $_->[1], file => $_->[2], summary => $_->[3] } } @DOC_PAGES;
+}
+
+=head3 render_doc
+
+  my $html = $plugin->render_doc('cron');
+
+The named documentation page as an HTML fragment (headings start at h2), or
+undef if there is no such page. Only the names in C<docs_pages> are accepted, so
+a request can not read any other file. References to the other pages, like
+F<docs/cron.pod>, become links to them.
+
+=cut
+
+sub render_doc {
+    my ( $self, $name ) = @_;
+    return unless defined $name;
+    my ($page) = grep { $_->{name} eq $name } docs_pages();
+    return unless $page;
+
+    my $file = $self->bundle_path . '/docs/' . $page->{file};
+    return unless -r $file;
+
+    require Pod::Simple::XHTML;
+    my $pod = Pod::Simple::XHTML->new;
+    $pod->html_header('');
+    $pod->html_footer('');
+    $pod->html_h_level(2);
+    $pod->index(0);
+    $pod->output_string( \my $html );
+    $pod->parse_file($file);
+
+    # "F<docs/cron.pod>" is how the pages refer to each other: make those links
+    my $url = '/cgi-bin/koha/plugins/run.pl?class=' . ref($self) . '&amp;method=tool&amp;page=';
+    my $names = join '|', map { quotemeta $_->{name} } docs_pages();
+    my %file_to_name = map { $_->{file} => $_->{name} } docs_pages();
+    $html =~ s{<i>(?:docs/)?(\w+\.pod)</i>}{ exists $file_to_name{$1} ? qq{<a href="$url$file_to_name{$1}"><i>docs/$1</i></a>} : "<i>docs/$1</i>" }ge;
+
+    return $html;
+}
+
+=head3 tool
+
+The documentation viewer, run from the plugin list (Actions, Run tool). Shows an
+index of the pages, or the page named by the C<page> parameter.
+
+=cut
+
+sub tool {
+    my ( $self, $args ) = @_;
+    my $cgi = $self->{cgi};
+
+    my $requested = $cgi->param('page');
+    my ($current) = defined $requested ? grep { $_->{name} eq $requested } docs_pages() : ();
+    my $error     = ( defined $requested && length $requested && !$current ) ? 'There is no such documentation page.' : undef;
+
+    my $template = $self->get_template( { file => 'docs.tt' } );
+    $template->param(
+        pages   => [ docs_pages() ],
+        current => $current,
+        doc_html => $current ? $self->render_doc( $current->{name} ) : undef,
+        error   => $error,
+    );
+    $self->output_html( $template->output() );
+}
+
 =head3 config_fields
 
 Returns the list of simple settings shown on the configuration page. Each is a

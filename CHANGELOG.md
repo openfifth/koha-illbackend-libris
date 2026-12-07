@@ -23,16 +23,19 @@ along with the comparison links — do not edit the heading or the links by hand
 
 - Setting to disable the plugin cron hook, for sites that run the processors from their own crontab lines, and `cron_modes` to choose which Libris modes the hook fetches.
 - `libris_api_url` setting to use another Libris ILL API endpoint.
+- A documentation viewer in the staff client: in the plugin list, Actions > Run tool (also linked from the configuration page) shows the documentation as formatted pages, with the references between the pages as links. Only the listed pages can be shown.
 - Warnings on the configuration page and in the log about a leftover old backend, the koha-conf setting and the `bm_librisill` plugin.
 - Migration from the `bm_librisill` plugin: import of its settings, and `migrate_from_bm_librisill.pl` to adopt its items as Libris ILL requests (see `docs/migration.pod`). Adopted items get the status that matches where they are (arrived, on loan, returned), and the order number is read from both of its note formats.
 - `--dry-run` for all processors.
 - `close_on_return` setting: set to 0 to keep a returned loan at "Återlämnad", with its item in the catalogue, until staff press "Avsluta" (the `bm_librisill` workflow). Requests left at "Återlämnad" are closed when it is switched back on.
 - Unit tests and CI that runs them in KTD on Koha main, stable, oldstable and 25.11 (the oldest supported version, an LTS), with a code coverage report and minimum on the 25.11 run.
 - A load test from the plugin template (module loads, version matches `package.json`), and `license`/`license_url` in the plugin metadata (GPL-3.0-or-later, also stated in the description since Koha's plugin screen does not show the licence).
+- The README is now Markdown (`README.md`), as in the plugin template and the other plugins. The documentation stays POD, since it is rendered in the staff client with `Pod::Simple`, which is part of Perl, and Koha has no Markdown renderer.
 - The documentation (`docs/*.pod`) now lives in the plugin directory (`Koha/Plugin/Com/OpenFifth/Libris/docs/`), so it is installed with the `.kpz` and always matches the installed version. The configure page points to it.
 
 ### Fixed
 
+- The configuration page used a page layout from older Koha versions, so its content did not sit inside the staff client's layout. It now uses the current one (`main-container`), like the new documentation page, and a test checks both.
 - Returning a loan now closes and cleans up its request (the cron script called `close` as a function, which failed).
 - Refreshing requests uses the sigil stored on each request and keeps the direction (IN/OUT) it already has.
 - The Libris API key is no longer written to the error log.

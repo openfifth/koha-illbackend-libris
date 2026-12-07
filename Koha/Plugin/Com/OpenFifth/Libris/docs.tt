@@ -1,0 +1,67 @@
+[% USE raw %]
+[% INCLUDE 'doc-head-open.inc' %]
+<title>Koha: Libris ILL backend: Documentation[% IF current %] › [% current.title | html %][% END %]</title>
+[% INCLUDE 'doc-head-close.inc' %]
+<style>
+    #libris_docs nav ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .5em 1.5em; }
+    #libris_docs nav li.current a { font-weight: bold; text-decoration: none; }
+    #libris_docs .doc h2 { margin-top: 1.5em; }
+    #libris_docs .doc pre { background: #f6f6f6; padding: .75em 1em; overflow-x: auto; }
+    #libris_docs .doc dt { font-weight: bold; margin-top: .5em; }
+    #libris_docs .summary { color: #666; }
+</style>
+</head>
+<body id="plugins_libris_docs" class="plugins">
+[% WRAPPER 'header.inc' %]
+    [% INCLUDE 'prefs-admin-search.inc' %]
+[% END %]
+[% WRAPPER 'sub-header.inc' %]
+    [% WRAPPER breadcrumbs %]
+        [% WRAPPER breadcrumb_item %]
+            <a href="/cgi-bin/koha/plugins/plugins-home.pl">Plugins</a>
+        [% END %]
+        [% IF current %]
+            [% WRAPPER breadcrumb_item %]
+                <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool">Libris ILL backend: Documentation</a>
+            [% END %]
+            [% WRAPPER breadcrumb_item bc_active= 1 %]
+                <span>[% current.title | html %]</span>
+            [% END %]
+        [% ELSE %]
+            [% WRAPPER breadcrumb_item bc_active= 1 %]
+                <span>Libris ILL backend: Documentation</span>
+            [% END %]
+        [% END %]
+    [% END #/ WRAPPER breadcrumbs %]
+[% END #/ WRAPPER sub-header.inc %]
+
+[% WRAPPER 'main-container.inc' %]
+<div id="libris_docs">
+    <h1>Libris ILL backend: [% IF current %][% current.title | html %][% ELSE %]Documentation[% END %]</h1>
+
+    [% IF error %]<div class="alert alert-warning">[% error | html %]</div>[% END %]
+
+    <nav>
+        <ul>
+            <li[% IF !current %] class="current"[% END %]><a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool">All pages</a></li>
+            [% FOREACH p IN pages %]
+                <li[% IF current && current.name == p.name %] class="current"[% END %]><a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool&amp;page=[% p.name | uri %]">[% p.title | html %]</a></li>
+            [% END %]
+            <li><a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=configure">Configuration page</a></li>
+        </ul>
+    </nav>
+
+    [% IF current %]
+        <div class="doc">[% doc_html | $raw %]</div>
+    [% ELSE %]
+        <dl>
+            [% FOREACH p IN pages %]
+                <dt><a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool&amp;page=[% p.name | uri %]">[% p.title | html %]</a></dt>
+                <dd class="summary">[% p.summary | html %]</dd>
+            [% END %]
+        </dl>
+    [% END %]
+</div>
+[% END %]
+
+[% INCLUDE 'intranet-bottom.inc' %]

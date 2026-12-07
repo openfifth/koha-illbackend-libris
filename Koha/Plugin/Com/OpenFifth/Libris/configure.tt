@@ -3,19 +3,25 @@
 <title>Koha: Libris ILL backend: Configuration</title>
 [% INCLUDE 'doc-head-close.inc' %]
 </head>
-<body>
-[% INCLUDE 'header.inc' %]
-[% INCLUDE 'cat-search.inc' %]
+<body id="plugins_libris_configure" class="plugins">
+[% WRAPPER 'header.inc' %]
+    [% INCLUDE 'prefs-admin-search.inc' %]
+[% END %]
+[% WRAPPER 'sub-header.inc' %]
+    [% WRAPPER breadcrumbs %]
+        [% WRAPPER breadcrumb_item %]
+            <a href="/cgi-bin/koha/plugins/plugins-home.pl">Plugins</a>
+        [% END %]
+        [% WRAPPER breadcrumb_item bc_active= 1 %]
+            <span>Libris ILL backend: Configuration</span>
+        [% END %]
+    [% END #/ WRAPPER breadcrumbs %]
+[% END #/ WRAPPER sub-header.inc %]
 
-<div id="breadcrumbs">
-    <a href="/cgi-bin/koha/mainpage.pl">Home</a> &rsaquo;
-    <a href="/cgi-bin/koha/plugins/plugins-home.pl">Plugins</a> &rsaquo;
-    Libris ILL backend &rsaquo; Configuration
-</div>
-
-<div id="doc3" class="container-fluid">
+[% WRAPPER 'main-container.inc' %]
+<div id="libris_config_page">
     <h1>Libris ILL backend: Configuration</h1>
-    <p class="hint">The documentation is in the <code>docs</code> directory of the plugin (<code>config.pod</code>, <code>cron.pod</code>, <code>migration.pod</code>, <code>flow.pod</code>).</p>
+    <p class="hint">Documentation: <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool&amp;page=config">configuration</a>, <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool&amp;page=cron">cronjobs</a>, <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool&amp;page=migration">migration</a>, <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool&amp;page=flow">workflow</a> (<a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool">all pages</a>).</p>
 
     [% FOREACH m IN messages %]<div class="alert alert-success">[% m | html %]</div>[% END %]
     [% FOREACH e IN errors %]<div class="alert alert-danger">[% e | html %]</div>[% END %]
@@ -51,7 +57,7 @@
             <p>
                 The plugin cron hook (<code>plugins_nightly.pl -m name=Libris</code>) is
                 <strong>[% IF cron_hook_disabled %]disabled[% ELSE %]enabled[% END %]</strong>.
-                See <code>docs/cron.pod</code>.
+                See the <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool&amp;page=cron">cronjob documentation</a>.
             </p>
             <ol>
             [% FOREACH f IN fields %][% NEXT UNLESS f.section == 'cron' %]
@@ -149,7 +155,7 @@
             <legend>Advanced (JSON)</legend>
             <p>
                 <code>subfields_for_942</code> (e.g. <code>{"n": 1}</code>) and
-                <code>reminders</code>. See <code>docs/config.pod</code>.
+                <code>reminders</code>. See the <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool&amp;page=config">configuration documentation</a>.
             </p>
             <textarea name="advanced" rows="12" cols="70" style="font-family: monospace;">[% advanced | html %]</textarea>
         </fieldset>
@@ -177,8 +183,9 @@
     <p class="hint">
         Imports replace the saved configuration for the keys they provide. To bring
         in-flight requests from bm_librisill, run
-        <code>Koha/Plugin/Com/OpenFifth/Libris/tools/migrate_from_bm_librisill.pl</code> (see <code>docs/migration.pod</code>).
+        <code>Koha/Plugin/Com/OpenFifth/Libris/tools/migrate_from_bm_librisill.pl</code> (see the <a href="/cgi-bin/koha/plugins/run.pl?class=[% CLASS | uri %]&amp;method=tool&amp;page=migration">migration documentation</a>).
     </p>
 </div>
+[% END %]
 
 [% INCLUDE 'intranet-bottom.inc' %]

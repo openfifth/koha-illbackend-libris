@@ -160,7 +160,7 @@ jobs:
             for f in \$(find Koha dev -name '*.pm' -o -name '*.pl'); do
               perl -c \$f || status=1
             done
-            podchecker Koha/Plugin/Com/OpenFifth/Libris/docs/*.pod README.pod || status=1
+            podchecker Koha/Plugin/Com/OpenFifth/Libris/docs/*.pod || status=1
             exit \$status
           "
 
