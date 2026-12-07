@@ -35,7 +35,11 @@ Option: C<skip_issues_check>.
 
 =back
 
-All take C<--dry-run> and C<--verbose> from the script below.
+All take C<--dry-run> and C<--verbose> from the script below. An option a
+processor does not know is rejected, not ignored. If a request can not be
+processed, the others still are, and the run ends with a list of the failures and
+a non-zero exit status, so cron mails it. Closing requests (CircStatus) needs the
+B<AnonymousPatron> preference, see F<docs/config.pod>.
 
 =head2 Alternative 1: Koha's plugin cron job
 

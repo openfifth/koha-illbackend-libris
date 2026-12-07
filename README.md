@@ -23,7 +23,6 @@ The documentation is installed with the plugin and can be read in the staff clie
 | [`migration.pod`](Koha/Plugin/Com/OpenFifth/Libris/docs/migration.pod) | Moving from the old backend, or from the `bm_librisill` plugin |
 | [`flow.pod`](Koha/Plugin/Com/OpenFifth/Libris/docs/flow.pod) | The Libris workflow and how it maps to statuses |
 | [`reports.pod`](Koha/Plugin/Com/OpenFifth/Libris/docs/reports.pod) | Reports to save in the Reports module |
-| [`quickfixes.pod`](Koha/Plugin/Com/OpenFifth/Libris/docs/quickfixes.pod) | Fixes for Koha that are not in Koha itself yet |
 
 The official documentation of the Libris ILL API: <https://iller.libris.kb.se/librisfjarrlan/api/doc>
 

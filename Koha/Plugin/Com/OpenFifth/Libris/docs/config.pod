@@ -4,319 +4,249 @@
 
 =head1 CONFIGURATION
 
-Some tips on how to configure the Libris ILL backend.
+How to configure the Libris ILL backend plugin (Koha 25.11 and newer): the
+plugin's configuration page, the Koha system preferences it relies on, notices,
+and some tips for the OPAC.
 
-=head2 System preferences
-
-=head3 ILLModule
-
-This must be set to "Enable" for the ILL module to work at all.
-
-=head3 OpacHiddenItems
-
-Use B<OpacHiddenItems> to hide the itemtypes given in B<ill_itemtype> and
-B<ill_closed_itemtype> below from the OPAC. E.g.: "itype: [FJARRLAN, FJARRLANX]".
-
-=head3 ILLHiddenRequestStatuses
-
-Libraries that have a lot of ILL requests will soon get a very long table of
-all requests, old and new, on the ILL main page. To work around this, closed
-requests can be hidden with this syspref. Below is a list of all status codes.
-IN_AVSL is probably the one you want to hide.
-
-        IN_REM ........ Remitterad
-        IN_UTEL ....... Uteliggande
-        IN_LEV ........ Levererad
-        IN_ANK ........ Ankomstregistrera
-        IN_LAST ....... Läst
-        IN_KANRES ..... Kan reserveras
-        IN_MAK ........ Makulerad
-        IN_NEG ........ Negativt svar
-        IN_RES ........ Reservation
-        IN_RESAD ...... Reserverad
-        IN_RESPONSE ... Respondera
-        IN_UTL ........ Utlånad
-        IN_RET ........ Innleverad
-        IN_AVBEST ..... Avbeställd
-        IN_AVSL ....... Avsluta
-
-(ILLHiddenRequestStatuses was added in version 20.11.00, bug 23391.)
-
-=head2 Plugin configuration page
-
-This backend is a Koha plugin (Koha 25.11 and newer). Install the .kpz, enable
-plugins (C<enable_plugins> in koha-conf.xml),
-then go to Administration > Manage plugins > Libris > Actions > Configure.
-
-The page has a table of libraries (sigil and Libris API key), a form field for
-each setting described below, and a JSON box for the two structured settings,
-B<subfields_for_942> and B<reminders>. Settings left empty are "not set", which
-is not always the same as 0. The settings are stored as JSON in the plugin
-data. There is also one setting that only the plugin has:
+=head2 Koha system preferences
 
 =over 4
 
-=item * B<disable_cron_hook> - Set to 1 if the processors are run from your own
-crontab lines (see F<docs/cron.pod>), so the plugin's C<cronjob_nightly> hook does
-nothing. Default: not set, the hook runs.
+=item * B<ILLModule> - must be enabled, or the ILL module does not exist.
 
-=item * B<cron_modes> - Libris modes the hook fetches (list, default C<outgoing>).
+=item * B<AnonymousPatron> - must be set to a patron. Closing a request
+anonymises it, which Koha can not do without this preference.
 
-=item * B<libris_api_url> - Base URL of the Libris ILL API, if it should not be
-the production one (for example for a test system).
+=item * B<ILLHiddenRequestStatuses> - statuses separated with C<|> that are
+hidden from the default list on the ILL page. Libraries with many requests will
+want to hide the closed ones: C<IN_AVSL>. See L</Statuses> for the codes.
+
+=item * B<ILLOpacbackends> - the backends patrons can use in the OPAC, separated
+with C<|>. Libris does not let patrons place requests (see L</Tips and tricks>).
+
+=item * B<OpacHiddenItems> - hide the item types in B<ill_itemtype> and
+B<ill_closed_itemtype> from the OPAC, for example C<itype: [FJARRLAN, FJARRLANX]>.
+
+=item * B<UpdateNotForLoanStatusOnCheckout> and
+B<UpdateNotForLoanStatusOnCheckin> - optional, to change the not for loan status
+of ILL items as they circulate (see B<ill_notforloan>).
 
 =back
 
-See F<docs/migration.pod> for the import buttons and moving from the old backend.
-The descriptions below use the setting names of the old YAML file, which are the
-same as the names on the page.
+=head2 The configuration page
+
+Install the .kpz, make sure plugins are enabled (C<enable_plugins> in
+koha-conf.xml), then go to Administration > Manage plugins > Libris > Actions >
+Configure.
+
+The page has a table of libraries (sigil and Libris API key), one form field for
+each setting below, and a JSON box for the two structured settings
+(B<subfields_for_942> and B<reminders>). Settings left empty are "not set", which
+is not always the same as 0; the defaults are given below. The settings are saved
+as JSON in the plugin's data. Until something has been saved, the plugin falls
+back to the configuration file of the old backend, if there is one. See
+F<docs/migration.pod> for the buttons that import the old settings.
 
 =head2 Settings
 
-The configuration contains the following data:
+=head3 Libraries
 
 =over 4
 
-=item * B<libraries> - A hash of hashes, where the "Libris sigil" (The sigil or
-identifier used to identify the library in Libris.) acts as the key. Please note
-that the sigil is case sensitive, so if the sigil is "Abc", "abc" will not work.
-The following values should be present for each entry:
+=item * B<Libraries> - one row for each library that uses Libris: the B<sigil>
+(the identifier of the library in Libris, case sensitive: "Abc" is not "abc")
+and the B<Libris API key>, which Swedish libraries can look up when logged into
+Libris. At least one row is required.
+
+=back
+
+=head3 Records, items and partner libraries
 
 =over 4
 
-=item * B<libris_key> - The API key for talking to the Libris API. Swedish
-libraries can look this up when they are logged into Libris.
+=item * B<ILL branch> (C<ill_branch>) - the library that data about partner
+libraries is tied to.
+
+=item * B<ILL item type> (C<ill_itemtype>) - the item type of the items created
+for ILL documents. It is also set as 942$c of the record.
+
+=item * B<Closed ILL item type> (C<ill_closed_itemtype>) - the item type used
+when a request is done. Use the same as the ILL item type if you do not want to
+tell them apart.
+
+=item * B<Call number> (C<ill_callnumber>) - call number added to all items
+created by ILL.
+
+=item * B<Not for loan status> (C<ill_notforloan>) - the not for loan status set
+on the items (default 0). It must exist in the C<NOT_LOAN> authorised value
+category.
+
+=item * B<Item level holds> (C<item_level_holds>) - when a request is created, a
+record and an item are created and a hold is placed for the patron. Yes: the hold
+is on the item. No (default): on the record.
+
+=item * B<Item homebranch is the ILL branch> (C<item_homebranch_equals_ill_branch>) -
+Yes: the home and holding branch of the items are the B<ILL branch>. No
+(default): the library of the patron (C<borrowers.branchcode>).
+
+=item * B<Partner library category> (C<partner_code>) - the patron category that
+lending libraries are added to when they are fetched from Libris.
+
+=item * B<Update library data> (C<update_library_data>) - lending libraries are
+saved as patrons the first time they are seen. Yes: their data is updated when it
+is fetched again. No (default): it is not.
+
+=item * B<Record ID limit> (C<recordid_limit>) - a safeguard. If an import fails
+between creating a record and saving the request, the next import would create
+the record again, and again. The import reports an error for a request when
+there already are more than this many copies of its record (default 100).
+
+=item * B<subfields_for_942> (JSON box) - extra subfields to set in 942 of the
+records created, as an object. Example: C<{"subfields_for_942": {"n": 1}}> sets
+942$n to 1, which suppresses the record in the OPAC.
 
 =back
 
-=item * B<unknown_patron> - borrowernumber for a dummy patron that can be used
-if a connection to a real patron can not be established.
+=head3 Patrons
 
-=item * B<unknown_biblio> - biblionumber of a dummy record that can be used
-if a connection to a real biblio can not be established.
+=over 4
 
-=item * B<ill_branch> - Library to tie imported dta about libraries to.
+=item * B<Patron identifier field> (C<patron_id_field>) - the borrower field
+that the Libris C<user_id> is matched against (default C<cardnumber>; others
+that make sense are C<userid> and C<borrowernumber>).
 
-=item * B<ill_itemtype> - When items are created for ILL documents, use this
-itemtype.
+=item * B<Alternative patron field> (C<patron_id_field_alt>) - a second field,
+checked if no patron was found with the first.
 
-=item * B<ill_closed_itemtype> - Use this itemtype when an ILL is marked as
-done. If you do not want to differentiate between items that are done and
-items that are not done, set this to the same value as ill_itemtype.
+=item * B<Patron identifier attributes> (C<patron_id_attributes>) - comma
+separated codes of extended patron attributes to look in as well, when the
+patron was not found with the fields above.
 
-=item * B<libris_borrowernumber> - A "fake" patron that can be used to add
-automatic ILL comments.
+=item * B<Unknown patron> (C<unknown_patron>) - the borrowernumber of a dummy
+patron, used when no real patron can be found.
 
-=item * B<ill_callnumber> - A standard callnumber that will be added to all
-items created by the ILL processes.
+=item * B<Unknown biblio> (C<unknown_biblio>) - the biblionumber of a dummy
+record, used when no real record can be found.
 
-=item * B<ill_notforloan> - A notforloan code that will be set on all
-items created by the ILL processes. (Default 0.) The status must exist in the
-NOT_LOAN authorized value category in Koha. Use  UpdateNotForLoanStatusOnCheckout
-and/or UpdateNotForLoanStatusOnCheckin to automatically update this status as
-part of the circulation process.
-
-=item * B<partner_code> - categorycode for a patron category that lending
-libraries are added to when data about them is fatched from Libris and they
-are added to Koha.
-
-=item * B<update_library_data> - Data about ILL partner libraries is retrieved
-from Libris. If a library has not been seen before, its data is saved as a new
-patron in Koha. If update_library_data = 0, saved libraries are B<not> updated
-when their data is fetched from Libris again. If update_library_data = 1, saved
-libraries are updated.
-
-=item * B<close_article_request_on_receive> - When an article/copy is received,
-it can either be closed (record and item deleted, request anonymized) immediately
-(close_article_request_on_receive = 1) or this can be left for later
-(close_article_request_on_receive = 0). In the latter case, the request must be
-manually closed ("Avslutad").
-
-=item * B<close_on_return> - When a patron returns a loan the request goes to
-"Återlämnad" (IN_RET). If this is not set, or 1, the request is closed straight
-away: anonymised, with the item and record deleted. If it is 0, it stays at
-"Återlämnad", in the ILL list and with the item in the catalogue, until staff
-press "Avsluta". Use 0 if items must be sent back to the lending library before
-they are removed. Requests left at "Återlämnad" are closed when the setting is
-changed back to 1.
-
-=item * B<patron_id_field> - The default way to identify a patron in Koha is to
-use the user_id from the Libris data to look up patrons based on cardnumber, but
-with this variable the backend can be told to use e.g. userid or borrowernumber.
-If this variable is not included in the config, cardnumber will be used as the
-default.
-
-=item * B<patron_id_field_alt> - This adds an extra field to look for the user_id
-in, in addition to the one given by "patron_id_field". If a patron is found based
-on the ID in "patron_id_field", that is used. If a patron is not found after
-checking "patron_id_field", another check is done on the field given by
-"patron_id_field_alt".
-
-=item * B<patron_id_attributes> - If patron identifiers (like extra cardnumbers)
-are stored as "extended patron attributes", a list of attribute codes can be
-listed in this config variable, and patrons will be looked up based on these
-attributes too, if a patron has not been found using the field in the 
-patron_id_field. If this variable is not included in the config, only the field
-specified by patron_id_field will be used to identify patrons.
-
-=item * B<recordid_limit> - If the script that imports requests from Libris
-fails somewhere between creating a record and recording the request in the DB,
-a new copy of the same record might be added once every time F<get_data_from_libris.pl>
-is run, resulting in possibly hundreds of copies of the same record. The script
-will by default die if there are more than 100 copies of the record it is trying
-to add. The threshold can be changed with this parameter.
-
-=item * B<subfields_for_942> - The value from B<ill_itemtype> will automatically
-be added as 942$c. With this config option you can add any given value to any
-other subfield of field 942. This config variable was added to make it possible
-to always set 942$n = 1 (suppress in opac).
-
-=item * B<item_level_holds> - When a new request is added, a record and an item
-is also added, and a hold is placed on the record for the requesting patron. If
-this variable is set to 0 (or not set at all), the hold will be on the record
-level. If this variable is set to 1, the hold will be an item level hold.
-
-=item * B<reminders> - This is a complex config option that specified when reminders
-should be sent out by the F<cron/reminder_notice.pl> script. I can specify the
-number of days to wait and the corresponding letter code to send, for both "loans"
-and "copies". See the example below for how to set this up.
-
-=item * B<date_due_period> - When an inter library loan is received, a guaranteed
-loan period and maximum loan period is given. When the arrived copy is lent out,
-the guaranteed, alternatively maximal loan period date shall automatically become
-the due date/return date. Whether it is the guaranteed period or maximum loan period
-that regulates the date of return can be decided in this configuration.
-Valid values are I<due_date_guar> and I<due_date_max>.
-
-=item * B<item_homebranch_equals_ill_branch> - Items are created when a new ILL
-request is added to Koha. If this variable is set to "1", the homebranch and
-holdingbranch of these items are set to the value of the B<ill_branch> config
-variable. If it is set to "0", or not set at all, the homebranch and holdingbranch
-are set to the library of the patron connected with the ILL request
-(from borrowers.branchcode).
-
-=item * B<delete_article_request_on_close> - If this is set to 1, the whole ILL
-request will be completely deleted when a request is closed. This applies to
-requests where illrequests.medium = "Kopia". NOTE: Resquests that have been
-deleted in this way are gone forever and can not be ressurected. Use with caution! 
+=item * B<Libris patron> (C<libris_borrowernumber>) - the patron that
+automatic ILL comments are added as.
 
 =back
 
-Example:
+=head3 Closing requests
 
-  ---
-  
-  libraries:
-    Ab:
-      libris_key: cde
-    Fg:
-      libris_key: hij
-  libris_borrowernumber: 123
-  unknown_patron: 1
-  unknown_biblio: 2
-  ill_branch: FJARRLAN
-  ill_itemtype: FJARRLAN
-  ill_closed_itemtype: FJARRLANX
-  ill_callnumber: Fjärrlån
-  partner_code: FJARRLAN
-  update_library_data: 0
-  close_article_request_on_receive: 0
-  delete_article_request_on_close: 0
-  patron_id_field: userid
-  patron_id_field_alt: borrowernumber
-  patron_id_attributes:
-    - userid2
-    - userid3
-  recordid_limit: 25
-  subfields_for_942:
-    n: 1
-    x: y
-  item_level_holds: 1
-  item_homebranch_equals_ill_branch: 1
-  date_due_period: due_date_guar
-  reminders:
-    Lån:
-      - days_after: 0
-        letter_code: ILL_ANK_L1
-      - days_after: 14
-        letter_code: ILL_ANK_L2
-      - days_after: 21
-        letter_code: ILL_ANK_L3
-    Kopia:
-      - days_after: 0
-        letter_code: ILL_ANK_K1
-      - days_after: 14
-        letter_code: ILL_ANK_K2
-      - days_after: 21
-        letter_code: ILL_ANK_K3
+=over 4
+
+=item * B<Close requests when returned> (C<close_on_return>) - when a patron
+returns a loan the request goes to "Inlån Återlämnad" (C<IN_RET>). Yes (the
+default): it is then closed at once, which means anonymised, with the item and
+record deleted. No: it stays at "Återlämnad", in the ILL list and with the item
+in the catalogue, until staff press "Avsluta". Use No if the items must go back to
+the lending library before they are removed. Requests left at "Återlämnad" are
+closed when the setting is changed back to Yes.
+
+=item * B<Close article requests on receive> (C<close_article_request_on_receive>) -
+Yes: a request for a copy (an article, medium "Kopia") is closed as soon as it
+is received. No (default): staff close it later, with "Avsluta".
+
+=item * B<Delete article requests on close> (C<delete_article_request_on_close>) -
+Yes: when a request for a copy is closed the whole request is deleted, not only
+anonymised. Deleted requests can not be recovered, so use it with care.
+
+=back
+
+=head3 Loans and reminders
+
+=over 4
+
+=item * B<Due date source> (C<date_due_period>) - Libris gives a guaranteed and a
+maximum loan period. This decides which one becomes the due date when the item
+is checked out: C<due_date_guar> or C<due_date_max>.
+
+=item * B<reminders> (JSON box) - when to send reminders for items that have
+arrived and not been fetched, by C<Processor::Reminders>. For both "Lån" (loans)
+and "Kopia" (copies) a list of the number of days after arrival and the code of
+the letter to send:
+
+ {
+   "reminders": {
+     "Lån":   [ { "days_after": 0,  "letter_code": "ILL_ANK_L1" },
+                { "days_after": 14, "letter_code": "ILL_ANK_L2" } ],
+     "Kopia": [ { "days_after": 0,  "letter_code": "ILL_ANK_K1" } ]
+   }
+ }
+
+The letters must exist, see L</Notices>. If a letter is missing, an error is
+reported for each request it was meant for. The JSON box holds both structured
+settings, and replaces both when saved.
+
+=back
+
+=head3 Cron
+
+=over 4
+
+=item * B<Disable the plugin cron hook> (C<disable_cron_hook>) - Yes if you run the
+processors from your own crontab lines, so that C<plugins_nightly.pl> does not
+run them a second time. Default No: the hook runs.
+
+=item * B<Modes fetched by the cron hook> (C<cron_modes>) - comma separated
+Libris modes the hook imports for every sigil (C<recent>, C<incoming>,
+C<may_reserve>, C<notfullfilled>, C<delivered>, C<outgoing>). Default C<outgoing>.
+
+=back
+
+See F<docs/cron.pod>.
+
+=head3 Testing
+
+=over 4
+
+=item * B<Libris API URL> (C<libris_api_url>) - the base URL of the Libris ILL
+API when it should not be the production one, for example a test system or a fake
+server. Leave it empty in production.
+
+=back
+
+=head2 Statuses
+
+The statuses of the backend are described in F<docs/flow.pod>. The codes, for
+B<ILLHiddenRequestStatuses> and for reports, are:
+
+ Requests we placed (Inlån)            Requests we received (Utlån)
+ IN_UTEL ..... Uteliggande             OUT_UTEL ..... Uteliggande
+ IN_REM ...... Remitterad              OUT_LAST ..... Läst
+ IN_LAST ..... Läst                    OUT_LEV ...... Levererad
+ IN_KANRES ... Kan reserveras          OUT_KANRES ... Kan reserveras
+ IN_RES ...... Reservation             OUT_RESAD .... Reserverad
+ IN_RESAD .... Reserverad              OUT_NEG ...... Negativt svar
+ IN_LEV ...... Levererad
+ IN_NEG ...... Negativt svar
+ IN_MAK ...... Makulerad
+ IN_AVBEST ... Avbeställd
+ IN_ANK ...... Ankommen
+ IN_UTL ...... Utlånad
+ IN_RET ...... Återlämnad
+ IN_AVSL ..... Avslutad
 
 =head2 Notices
 
-Add notices with the following codes under Tools > Notices and slips:
+Notices are used when an item arrives, and for reminders. Add them under Tools >
+Notices and slips.
 
 =over 4
 
-=item * B<ILL_ANK_LAN> - For books and other media that are borrowed and returned.
+=item * B<ILL_ANK_LAN> and B<ILL_ANK_KOPIA> - sent when staff receive a loan
+(B<Lån>) or a copy (B<Kopia>). The codes are fixed, and the module is
+B<Circulation>.
 
-=item * B<ILL_ANK_LAN_REMINDERn> - For books and other media that patron has not yet retrieved,
-n represents config.yaml reminders.Lån array index + 1 so that it is possible
-to define any amount of reminders. Example: ILL_ANK_LAN_REMINDER1
-
-=item * B<ILL_ANK_KOPIA> - For article copies that are not returned.
-
-=item * B<ILL_ANK_KOPIA_REMINDERn> - For article copies that are not yet retrieved,
-n represents config.yaml reminders.Kopia array index + 1 so that it is possible
-to define any amount of reminders. Example: ILL_ANK_KOPIA_REMINDER1
+=item * The reminder letters - any codes you like, named in the B<reminders>
+setting above. The module is B<Interlibrary loans>.
 
 =back
 
-NOTE: The codes for these notices are hardcoded in the Libris backend, so the
-notices have to ba created with exactly these codes.
-
-The following settings should apply to all notices:
-
-=over 4
-
-=item * B<Library>: All libraries
-
-=item * B<Koha module>: Circulation
-
-=back
-
-=head3 ILL_ANK_KOPIA - Email and print
-
-  Hej, <<borrowers.firstname>> <<borrowers.surname>>!
-  
-  Din artikelkopia har ankommit till biblioteket:
-  
-  <<biblio.title>> av <<biblio.author>>
-  
-  Vänliga hälsningar
-  Biblioteket
-
-=head3 ILL_ANK_KOPIA_REMINDERn  - Email and print
-
-  Hej, <<borrowers.firstname>> <<borrowers.surname>>!
-
-  Din artikelkopia har ankommit till biblioteket:
-
-  <<biblio.title>> av <<biblio.author>>
-
-  Vänliga hälsningar
-  Biblioteket
-
-=head3 ILL_ANK_LAN - Email and print
-
-  Hej, <<borrowers.firstname>> <<borrowers.surname>>!
-  
-  Ditt fjärrlån har ankommit till biblioteket:
-  
-  <<biblio.title>> av <<biblio.author>>
-  
-  Vänliga hälsningar
-  Biblioteket
-
-=head3 ILL_ANK_LAN_REMINDERn - Email and print
+All notices should be for all libraries, and can be sent by email and printed.
+An example, for B<ILL_ANK_LAN> (the others are alike):
 
   Hej, <<borrowers.firstname>> <<borrowers.surname>>!
 
@@ -326,101 +256,39 @@ The following settings should apply to all notices:
 
   Vänliga hälsningar
   Biblioteket
+
+For B<ILL_ANK_KOPIA> say "Din artikelkopia har ankommit till biblioteket".
 
 =head2 Cron jobs
 
-See "perldoc docs/cron.pod" for details.
-
-=head2 Temporary hacks
-
-=head3 Status graphs
-
-Note: This has been solved as of versions 19.11.00 and 19.05.05!
-
-On around line 526 of Koha/ILL::Request.pm change this:
-
-    foreach my $backend_status_key ( keys %{$backend_status_graph} ) {
-        my $backend_status = $backend_status_graph->{$backend_status_key};
-        # Add to new status graph
-        $status_graph->{$backend_status_key} = $backend_status;
-        # Update all core methods' next_actions.
-        foreach my $prev_action ( @{$backend_status->{prev_actions}} ) {
-            if ( grep $prev_action, @core_status_ids ) {
-                my @next_actions =
-                     @{$status_graph->{$prev_action}->{next_actions}};
-                push @next_actions, $backend_status_key;
-                $status_graph->{$prev_action}->{next_actions}
-                    = \@next_actions;
-            }
-        }
-        # Update all core methods' prev_actions
-        foreach my $next_action ( @{$backend_status->{next_actions}} ) {
-            if ( grep $next_action, @core_status_ids ) {
-                my @prev_actions =
-                     @{$status_graph->{$next_action}->{prev_actions}};
-                push @prev_actions, $backend_status_key;
-                $status_graph->{$next_action}->{prev_actions}
-                    = \@prev_actions;
-            }
-        }
-    }
-
-into this:
-
-    foreach my $backend_status_key ( keys %{$backend_status_graph} ) {
-        my $backend_status = $backend_status_graph->{$backend_status_key};
-        # Add to new status graph
-        $status_graph->{$backend_status_key} = $backend_status;
-        # Update all core methods' next_actions.
-        foreach my $prev_action ( @{$backend_status->{prev_actions}} ) {
-            if ( grep $prev_action, @core_status_ids ) {
-                my @next_actions =
-                     @{$status_graph->{$prev_action}->{next_actions}} if $status_graph->{$prev_action}->{next_actions};
-                push @next_actions, $backend_status_key;
-                $status_graph->{$prev_action}->{next_actions}
-                    = \@next_actions;
-            }
-        }
-        # Update all core methods' prev_actions
-        foreach my $next_action ( @{$backend_status->{next_actions}} ) {
-            if ( grep $next_action, @core_status_ids ) {
-                my @prev_actions =
-                     @{$status_graph->{$next_action}->{prev_actions}} if $status_graph->{$next_action}->{prev_actions};
-                push @prev_actions, $backend_status_key;
-                $status_graph->{$next_action}->{prev_actions}
-                    = \@prev_actions;
-            }
-        }
-    }
-
-"Bug 22280 - The ILL module assumes every status needs a next/previous status"
-L<https://bugs.koha-community.org/bugzilla3/show_bug.cgi?id=22280>.
+See F<docs/cron.pod>.
 
 =head2 Tips and tricks
 
-=head3 Hide the "Create a new request" button in OPAC
+=head3 Do not offer "Create a new request" in the OPAC
 
-Libris ILL does not allow patrons to create requests from the OPAC, so we can
-just hide this button, by adding the following to the OPACUserCSS syspref:
+Libris requests are placed in Libris, not in the OPAC. If Libris is the only
+backend, hide the button with this in B<OPACUserCSS>:
 
   #ill-backend-dropdown { display: none; }
 
-=head3 Hide some ILL metadata elements in the OPAC
+If there are other backends, list those in B<ILLOpacbackends> instead and Libris
+is no longer offered.
 
-Elements under "Details from library" can be hidden with OPACUserJS:
+=head3 Hide details of a request in the OPAC
 
-  .requestattr-Melding  { display: none; }
-  .requestattr-Libris   { display: none; }
+Each detail of a request is a row with a class made of C<requestattr-> and its
+label, spaces replaced with underscores, so it can be hidden with
+B<OPACUserCSS>. A dot in the label must be escaped:
 
-Elements under "Details from Libris" can be hidden with OPACUserCSS:
+  .requestattr-Libris_best\.nr { display: none; }
+
+The headings of the standard details can be hidden with B<OPACUserJS>:
 
   $("label[for='backend']").parent().hide();
   $("label[for='medium']").parent().hide();
   $("label[for='placed']").parent().hide();
 
-See also:
-
-  Bug 22285 - OPAC shows too much info about ILL requests
-  L<https://bugs.koha-community.org/bugzilla3/show_bug.cgi?id=22285>
+Use your browser's inspector on a request page to find the classes.
 
 =cut

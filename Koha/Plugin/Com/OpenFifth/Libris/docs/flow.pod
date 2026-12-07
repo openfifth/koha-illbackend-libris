@@ -1,61 +1,134 @@
 =pod
 
-=encoding utf8
+=encoding UTF8
 
-=head1 LIBRIS ILL WORKFLOW
+=head1 WORKFLOW
 
-A description of the Libris ILL workflow and how it is reflcted in the "Libris" 
-ILL backend.
+How a Libris ILL request moves through the backend, and which steps happen by
+themselves and which need staff. Statuses are shown as C<CODE> and "name"; the
+full list is in F<docs/config.pod>.
 
-=head2 Requests *to* our library from other libraries
+Libris itself says "inlån" for what a library borrows from another library, and
+"utlån" for what it lends. The backend follows that: B<IN_> statuses are for
+requests our library has placed (we borrow, for a patron), B<OUT_> statuses are
+for requests other libraries have made to us (we lend).
 
-=head3 Uteliggande | Remitterad => Läst
-
-Retrieve "incoming" requests. These have a status of "Uteliggande" or
-"Remitterad" and can be changed to "Läst".
-
-=head3 Läst => Negativt svar
-
-When a request is Läst, a response can be given to the requesting library.
-These statuses are defined by Libris:
+=head2 How requests get into Koha
 
 =over 4
 
-=item 1 - Utlånad (On loan)
+=item * B<Import> - the Import processor fetches requests from the Libris API
+for every sigil, and creates or updates the Koha requests. For a request we
+placed it also creates a record, an item and a hold for the patron. Which
+requests it fetches is decided by the mode (C<outgoing>, C<recent>, ...), see
+F<docs/cron.pod>.
 
-=item 2 - Förkommen (Missing)
+=item * B<Refresh> - the Refresh processor fetches fresh data for the requests
+we already have, so that changes made at the Libris end show up.
 
-=item 3 - Utlånas ej (Not for loan)
-
-=item 4 - Finns ej (Does not exist) => [Negativt svar]
-
-=item 5 - F n ej tillgänglig (Currently unavailable)
-
-=item 6 - Ej anländ (Not arrived)
-
-=item 7 - Reserverad för er (Reserved)
-
-=item 8 - Övrigt (Other)
-
-=item 9 - Levererad (Delivered)
+=item * B<By hand> - the "empty form" when creating a request in Koha (C<create>
+in F<Koha/Plugin/Com/OpenFifth/Libris.pm>) adds a request from a Libris order
+number, for example one that was missed.
 
 =back
 
-The status that will actually be returned by the API after given the responses
-above are shown in square brackets.
+Requests are placed in Libris, not in Koha, so there is nothing for patrons to
+do in the OPAC (see F<docs/config.pod>, Tips and tricks).
 
-=head2 Requests *from* our library to other libraries
+=head2 Requests we placed: borrowing (IN_)
 
-=head2 NEW REQUESTS
-
-New requests can come into the system a couple of different ways:
+ IN_UTEL / IN_REM / IN_LEV  =>  IN_LAST  =>  IN_ANK  =>  IN_UTL  =>  IN_RET  =>  IN_AVSL
 
 =over 4
 
-=item * From the Libris API (processed by F<Koha/Plugin/Com/OpenFifth/Libris/cron/get_data_from_libris.pl>)
+=item 1. B<Uteliggande / Remitterad / Levererad> (C<IN_UTEL>, C<IN_REM>, C<IN_LEV>) -
+the request is out with the lending libraries, or has been sent on. The status
+comes from Libris, and is updated by Import and Refresh. Other statuses Libris
+may report in the meantime are "Läst" (C<IN_LAST>), "Kan reserveras" (C<IN_KANRES>),
+"Reservation" (C<IN_RES>), "Reserverad" (C<IN_RESAD>), "Negativt svar" (C<IN_NEG>),
+"Makulerad" (C<IN_MAK>) and "Avbeställd" (C<IN_AVBEST>).
 
-=item * The empty form (processed by create() in F<Koha/Plugin/Com/OpenFifth/Libris.pm>)
+=item 2. B<Ankommen> (C<IN_ANK>) - staff register that the item has arrived
+("Ankomstregistrera", the receive form, where the patron and the type can
+be corrected). The patron gets the notice B<ILL_ANK_LAN> (a loan) or
+B<ILL_ANK_KOPIA> (a copy). Nothing is sent to Libris. The reminders for items that are not fetched (see
+F<docs/config.pod>) count from this date.
+
+=item 3. B<Utlånad> (C<IN_UTL>) - the item is checked out to the patron in the
+normal circulation module. The CircStatus processor sees it and updates the
+status. The due date comes from the Libris loan period (B<Due date source>), and
+a loan can be renewed with "Renew" while it is on loan.
+
+=item 4. B<Återlämnad> (C<IN_RET>) - the item is checked in. If B<Close requests
+when returned> is Yes (the default) the request is closed at once, otherwise it
+waits here, with the item in the catalogue, until staff are done with it. This
+is the place to hold items until they have been sent back to the lending library.
+
+=item 5. B<Avslutad> (C<IN_AVSL>) - the request is closed ("Avsluta"): it is
+anonymised, and the item and record are deleted, as the settings say. Copies
+(Kopia) can be closed when they are received, and deleted altogether, see the
+B<Closing requests> settings. A request can be closed from most statuses, for
+example when Libris answers "Negativt svar".
 
 =back
+
+"Ankomstregistrera" and "Avsluta" are the two steps staff always take; the rest
+follows from Libris and from circulation.
+
+=head2 Requests we received: lending (OUT_)
+
+ OUT_UTEL  =>  OUT_LAST  =>  respond  =>  OUT_LEV / OUT_KANRES / OUT_RESAD / OUT_NEG
+
+=over 4
+
+=item 1. B<Uteliggande> (C<OUT_UTEL>) - another library has asked us for something.
+Import fetches it; it needs to be read.
+
+=item 2. B<Läst> (C<OUT_LAST>) - staff mark it as read ("Läst"), which tells Libris.
+
+=item 3. B<Respond> - staff answer the requesting library. The answers are those
+defined by Libris:
+
+=over 4
+
+=item 1 - Utlånad (on loan)
+
+=item 2 - Förkommen (missing)
+
+=item 3 - Utlånas ej (not for loan)
+
+=item 4 - Finns ej (does not exist), which Libris reports as "Negativt svar"
+
+=item 5 - F n ej tillgänglig (currently unavailable)
+
+=item 6 - Ej anländ (not arrived)
+
+=item 7 - Reserverad för er (reserved for you)
+
+=item 8 - Övrigt (other)
+
+=item 9 - Levererad (delivered)
+
+=back
+
+The status that results is the one Libris reports back, for example C<OUT_NEG>
+for "Finns ej", C<OUT_LEV> for "Levererad" and C<OUT_RESAD> for a reservation.
+
+=back
+
+These are not closed in Koha as the borrowed ones are: nothing was created in
+Koha for them except the request.
+
+=head2 What runs by itself
+
+ Import       new requests and changes, from Libris
+ Refresh      changes to the requests we already have, from Libris
+ CircStatus   IN_UTL when checked out, IN_RET (and closing) when returned
+ Reminders    reminder letters for items that have arrived and not been fetched
+
+See F<docs/cron.pod>. Everything else - arrival, reading, answering, closing -
+is done by staff in the ILL module. Marking a request as read and answering one
+are sent to Libris; if Libris can not be reached the action fails with an error
+and can be tried again.
 
 =cut

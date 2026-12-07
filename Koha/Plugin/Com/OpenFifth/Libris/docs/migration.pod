@@ -43,8 +43,9 @@ configuration". This reads the YAML file named in koha-conf.xml and saves it as
 the plugin's settings. (Until a configuration is saved, the plugin reads that
 file directly, so nothing stops working while you switch.)
 
-=item 3. Check the values, save, and change the cron jobs to the scripts in the
-plugin.
+=item 3. Check the values, save, make sure the B<AnonymousPatron> preference is
+set (closing requests needs it), and change the cron jobs to the plugin's cron
+job or processor script, see F<docs/cron.pod>.
 
 =item 4. Remove the old backend, as described above.
 

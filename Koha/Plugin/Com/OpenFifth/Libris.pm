@@ -263,12 +263,11 @@ tool" action in Koha's plugin list, that shows it as HTML.
 
 # The pages that can be viewed: name used in the URL, title, file in docs/, what it is about
 our @DOC_PAGES = (
-    [ config     => 'Configuration', 'config.pod',     'Every setting, and the YAML of the old backend.' ],
+    [ config     => 'Configuration', 'config.pod',     'The preferences and every setting, notices and OPAC tips.' ],
     [ cron       => 'Cronjobs',      'cron.pod',       'Running the import, refresh, circulation sync and reminders.' ],
     [ migration  => 'Migration',     'migration.pod',  'Moving from the old backend or from bm_librisill.' ],
     [ flow       => 'Workflow',      'flow.pod',       'The Libris ILL workflow and how it maps to statuses.' ],
     [ reports    => 'Reports',       'reports.pod',    'Reports to save in the Reports module.' ],
-    [ quickfixes => 'Quick fixes',   'quickfixes.pod', 'Fixes for Koha that are not in Koha itself yet.' ],
 );
 
 =head3 docs_pages

@@ -1,34 +1,59 @@
 =pod
 
+=encoding UTF8
+
 =head1 REPORTS
 
-Reports you can save in the Reports module in Koha, in order to gain some
-insights into the ILL module and its workings.
+Reports you can save in the Reports module in Koha, to get some insight into the
+ILL module and how it is working. The status codes are listed in
+F<docs/config.pod>.
 
-=head2 Finnished requests
+=head2 Finished requests
 
-All requests with status "IN_AVSL":
+All requests with status C<IN_AVSL>:
 
-  SELECT 
-    CONCAT( '<a href="/cgi-bin/koha/ill/ill-requests.pl?method=illview&illrequest_id=', illrequest_id, '">', illrequest_id, '</a>' ) AS Link, 
+  SELECT
+    CONCAT( '<a href="/cgi-bin/koha/ill/ill-requests.pl?method=illview&illrequest_id=', illrequest_id, '">', illrequest_id, '</a>' ) AS Link,
     illrequests.*
   FROM illrequests
-  WHERE status = 'IN_AVSL'
+  WHERE backend = 'Libris' AND status = 'IN_AVSL'
   ORDER BY illrequest_id DESC
 
-=head2 Too many reserves
+=head2 Requests per status
 
-During development we have seen a few cases of records that get a series of
-reserves/holds on them, all for the same patron. This report should catch any
-such mishaps. 
+How many requests there are in each status:
 
-  SELECT 
-    CONCAT('<a href=\"/cgi-bin/koha/catalogue/detail.pl?biblionumber=', i.biblionumber, '\">', i.biblionumber, '</a>' ) AS biblionumber,
-    COUNT(*) AS Antal 
-  FROM items i, reserves r 
-  WHERE i.biblionumber = r.biblionumber 
-    AND i.itype = 'FJARRLAN' 
-  GROUP BY i.biblionumber 
+  SELECT status, COUNT(*) AS Antal
+  FROM illrequests
+  WHERE backend = 'Libris'
+  GROUP BY status
+  ORDER BY Antal DESC
+
+=head2 Returned items waiting to be sent back
+
+With B<close_on_return> set to No, requests wait at C<IN_RET> until staff close
+them. This lists them, the oldest first:
+
+  SELECT
+    CONCAT( '<a href="/cgi-bin/koha/ill/ill-requests.pl?method=illview&illrequest_id=', illrequest_id, '">', illrequest_id, '</a>' ) AS Link,
+    updated
+  FROM illrequests
+  WHERE backend = 'Libris' AND status = 'IN_RET'
+  ORDER BY updated
+
+=head2 Too many holds
+
+A record that gets a series of holds, all for the same patron, is a sign that an
+import went wrong. This report should catch any such mishaps. Replace
+C<FJARRLAN> with your B<ill_itemtype>.
+
+  SELECT
+    CONCAT( '<a href="/cgi-bin/koha/catalogue/detail.pl?biblionumber=', i.biblionumber, '">', i.biblionumber, '</a>' ) AS biblionumber,
+    COUNT(*) AS Antal
+  FROM items i
+  JOIN reserves r ON r.biblionumber = i.biblionumber
+  WHERE i.itype = 'FJARRLAN'
+  GROUP BY i.biblionumber
   HAVING Antal > 1
 
 =cut

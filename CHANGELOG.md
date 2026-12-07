@@ -32,6 +32,7 @@ along with the comparison links — do not edit the heading or the links by hand
 - A load test from the plugin template (module loads, version matches `package.json`), and `license`/`license_url` in the plugin metadata (GPL-3.0-or-later, also stated in the description since Koha's plugin screen does not show the licence).
 - The README is now Markdown (`README.md`), as in the plugin template and the other plugins. The documentation stays POD, since it is rendered in the staff client with `Pod::Simple`, which is part of Perl, and Koha has no Markdown renderer.
 - The documentation (`docs/*.pod`) now lives in the plugin directory (`Koha/Plugin/Com/OpenFifth/Libris/docs/`), so it is installed with the `.kpz` and always matches the installed version. The configure page points to it.
+- The documentation was rewritten for the plugin and Koha 25.11: settings grouped as on the configuration page, a full status list, an accurate workflow page for both borrowing and lending, corrected notice and reminder instructions, more reports. The obsolete "Quick fixes" page (Koha bug 23391, fixed in 20.11) was removed.
 
 ### Fixed
 
