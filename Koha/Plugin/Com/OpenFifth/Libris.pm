@@ -1040,13 +1040,14 @@ sub after_circ_action {
         my $checkout = $params->{payload}{checkout} or return 1;
         my $item = Koha::Items->find( $checkout->itemnumber ) or return 1;
 
-        my $status = $action eq 'checkin' ? 'IN_UTL' : 'IN_ANK';
+        # Matched on the record only: the item belongs to one request, and the patron of a returned
+        # checkout may already be anonymised (privacy setting), so it can not be used. update_request
+        # checks the loan against the request's own patron.
         my $requests = Koha::ILL::Requests->search(
             {
-                backend        => 'Libris',
-                status         => $status,
-                borrowernumber => $checkout->borrowernumber,
-                biblio_id      => $item->biblionumber,
+                backend   => 'Libris',
+                status    => $action eq 'checkin' ? [ 'IN_UTL', 'IN_ANK' ] : 'IN_ANK',
+                biblio_id => $item->biblionumber,
             }
         );
         return 1 unless $requests->count;

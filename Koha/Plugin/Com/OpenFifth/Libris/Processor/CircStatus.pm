@@ -141,7 +141,9 @@ sub run {
 What happens to one request when circulation has changed: a received request (IN_ANK)
 whose item is now checked out becomes IN_UTL, and an IN_UTL request whose item is
 no longer checked out becomes IN_RET, with a comment, and is closed straight away
-if C<close_on_return> allows. Returns the new status, or undef if nothing changed
+if C<close_on_return> allows. A received request whose item has been lent and
+returned in between (an old checkout of the item exists, so a run or hook was
+missed) goes through both steps at once. Returns the new status, or undef if nothing changed
 (or with C<dry_run>, nothing was saved). Used by the processor and by the plugin's
 C<after_circ_action> hook, so a check-in has the effect at once. It does not
 start a transaction: callers wrap it in one.
@@ -153,42 +155,59 @@ sub update_request {
     my $plugin     = $opts->{plugin};
     my $ill_config = $opts->{ill_config};
     my $verbose    = $opts->{verbose};
-    my %next       = ( 'IN_ANK' => 'IN_UTL', 'IN_UTL' => 'IN_RET' );
 
-    my $old_status = $req->status;
-    my $new_status = $next{ $old_status // '' } or return;
+    my $dbh   = C4::Context->dbh;
+    my @bind  = ( $req->biblio_id );
+    my $items = 'SELECT itemnumber FROM items WHERE biblionumber = ?';
 
-    my $on_loan = C4::Context->dbh->selectrow_hashref(
-        'SELECT issue_id FROM issues WHERE borrowernumber = ? AND itemnumber IN ( SELECT itemnumber FROM items WHERE biblionumber = ? )',
-        undef, $req->borrowernumber, $req->biblio_id
+    # The request's own patron, not the one on a checkout: the checkout of a returned loan may
+    # already be anonymised
+    my $on_loan = $dbh->selectrow_hashref(
+        "SELECT issue_id FROM issues WHERE borrowernumber = ? AND itemnumber IN ( $items )",
+        undef, $req->borrowernumber, @bind
     );
-    return unless ( $old_status eq 'IN_ANK' && $on_loan ) || ( $old_status eq 'IN_UTL' && !$on_loan );
+    # The item of a request is made for it, so any old checkout of it is a loan of this request,
+    # whoever it is recorded for now
+    my $has_been_lent = $dbh->selectrow_hashref( "SELECT issue_id FROM old_issues WHERE itemnumber IN ( $items )", undef, @bind );
+
+    my @steps;
+    my $status = $req->status // '';
+    if ( $status eq 'IN_ANK' ) {
+        push @steps, 'IN_UTL' if $on_loan || $has_been_lent;
+        push @steps, 'IN_RET' if !$on_loan && $has_been_lent;    # lent and returned between two runs
+    } elsif ( $status eq 'IN_UTL' ) {
+        push @steps, 'IN_RET' unless $on_loan;
+    }
+    return unless @steps;
 
     if ( $opts->{dry_run} ) {
-        say "Dry run: would change $old_status to $new_status for illrequest_id=" . $req->illrequest_id;
+        say "Dry run: would change $status to " . join( ' and then ', @steps ) . " for illrequest_id=" . $req->illrequest_id;
         return;
     }
 
     my $sg = $plugin->status_graph;
-    $req->status($new_status);
-    say "FROM $old_status to $new_status" if $verbose;
-    $req->store;
-    Koha::ILL::Comment->new(
-        {
-            illrequest_id  => $req->illrequest_id,
-            borrowernumber => $ill_config->{'libris_borrowernumber'},
-            comment        => "Status ändrad från $sg->{$old_status}{name} till $sg->{$new_status}{name}.",
-        }
-    )->store();
+    foreach my $new_status (@steps) {
+        my $old_status = $req->status;
+        $req->status($new_status);
+        say "FROM $old_status to $new_status" if $verbose;
+        $req->store;
+        Koha::ILL::Comment->new(
+            {
+                illrequest_id  => $req->illrequest_id,
+                borrowernumber => $ill_config->{'libris_borrowernumber'},
+                comment        => "Status ändrad från $sg->{$old_status}{name} till $sg->{$new_status}{name}.",
+            }
+        )->store();
+    }
 
     # Anonymize and clean up if this was a loan that was just returned
     my $close_on_return = defined $ill_config->{close_on_return} ? $ill_config->{close_on_return} : 1;
-    if ( $close_on_return && $new_status eq 'IN_RET' ) {
+    if ( $close_on_return && $steps[-1] eq 'IN_RET' ) {
         say "Going to anonymize and clean up" if $verbose;
         my $result = $plugin->close( { other => { stage => 'commit' }, request => $req } );
         die "$result->{message}\n" if $result && $result->{error};
     }
-    return $new_status;
+    return $steps[-1];
 }
 
 1;

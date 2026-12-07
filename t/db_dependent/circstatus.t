@@ -9,6 +9,7 @@ The CircStatus processor, and closing a request (close).
 =cut
 
 use Modern::Perl;
+use utf8;
 use Test::More;
 
 use t::lib::TestBuilder;
@@ -177,6 +178,21 @@ $again_checkout->delete;
     $processor->run( undef, {} );
     is( status_of( $foreign->id ), 'IN_UTL', 'A request of another backend with the same status is left alone' );
     ok( Koha::Biblios->find( $foreign_biblio->biblionumber ), '... and so is its record' );
+}
+
+# Received, then lent and returned between two runs: the old checkout shows it
+{
+    my ( $unseen, undef, $unseen_biblio, $unseen_item ) = make_request('IN_ANK');
+    $builder->build_object(
+        { class => 'Koha::Old::Checkouts', value => { itemnumber => $unseen_item->itemnumber, borrowernumber => $anon->borrowernumber } } );
+    $processor->run( undef, { dry_run => 1 } );
+    is( status_of( $unseen->id ), 'IN_ANK', 'dry_run leaves it' );
+    $processor->run( undef, {} );
+    is( status_of( $unseen->id ), 'IN_AVSL', 'A request lent and returned unseen goes on loan, returned, closed' );
+    ok( !Koha::Biblios->find( $unseen_biblio->biblionumber ), '... and is cleaned up' );
+    my @comments = map { $_->comment } Koha::ILL::Comments->search( { illrequest_id => $unseen->id } )->as_list;
+    ok( ( grep { /Inlån Ankommen till Inlån Utlånad/ } @comments ) && ( grep { /Inlån Utlånad till Inlån Återlämnad/ } @comments ),
+        '... with a comment for each step' );
 }
 
 # Anonymous patron is required
