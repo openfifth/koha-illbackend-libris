@@ -20,8 +20,10 @@ versions of Koha, use the legacy C<master> branch (and C<fix-enqueue> where
 needed).
 
 Install the .kpz from the Koha plugin manager and configure it there (a form,
-no config file). See F<docs/config.pod>. Moving from the old backend or from the
-C<bm_librisill> plugin is described in F<docs/migration.pod>. Build a .kpz (tests and docs excluded) with:
+no config file). The documentation is in the F<docs> directory of the plugin
+(F<Koha/Plugin/Com/OpenFifth/Libris/docs>, so it is installed with the .kpz); references
+like F<docs/config.pod> are relative to it. See F<docs/config.pod>. Moving from the old backend or from the
+C<bm_librisill> plugin is described in F<docs/migration.pod>. Build a .kpz (tests excluded; the docs are included) with:
 
   zip -r koha-illbackend-libris-<version>.kpz Koha/
 

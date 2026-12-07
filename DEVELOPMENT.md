@@ -32,7 +32,7 @@ run `misc/devel/install_plugins.pl` once, since Koha caches them.
 Set `libris_api_url` on the configuration page to a local HTTP server that
 answers the Libris ILL API (`/illrequests/<sigil>/outgoing`, `/illrequests/<sigil>/<id>`,
 `/libraries/<sigil>/<code>`), and run `process_ill_backend_wide_processors.pl`
-(see `docs/cron.pod`). Use the container IP rather than the `*.kohadev.home` name
+(see `Koha/Plugin/Com/OpenFifth/Libris/docs/cron.pod`). Use the container IP rather than the `*.kohadev.home` name
 in a browser, set `SessionRestrictionByIP` to 0 and `ILLModule` to 1.
 
 ## Continuous integration

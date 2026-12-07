@@ -15,6 +15,7 @@
 
 <div id="doc3" class="container-fluid">
     <h1>Libris ILL backend: Configuration</h1>
+    <p class="hint">The documentation is in the <code>docs</code> directory of the plugin (<code>config.pod</code>, <code>cron.pod</code>, <code>migration.pod</code>, <code>flow.pod</code>).</p>
 
     [% FOREACH m IN messages %]<div class="alert alert-success">[% m | html %]</div>[% END %]
     [% FOREACH e IN errors %]<div class="alert alert-danger">[% e | html %]</div>[% END %]

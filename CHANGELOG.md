@@ -27,7 +27,9 @@ along with the comparison links — do not edit the heading or the links by hand
 - Migration from the `bm_librisill` plugin: import of its settings, and `migrate_from_bm_librisill.pl` to adopt its items as Libris ILL requests (see `docs/migration.pod`). Adopted items get the status that matches where they are (arrived, on loan, returned), and the order number is read from both of its note formats.
 - `--dry-run` for all processors.
 - `close_on_return` setting: set to 0 to keep a returned loan at "Återlämnad", with its item in the catalogue, until staff press "Avsluta" (the `bm_librisill` workflow). Requests left at "Återlämnad" are closed when it is switched back on.
-- Unit tests and CI that runs them in KTD, with a code coverage report.
+- Unit tests and CI that runs them in KTD on Koha main, stable, oldstable and 25.11 (the oldest supported version, an LTS), with a code coverage report and minimum on the 25.11 run.
+- A load test from the plugin template (module loads, version matches `package.json`), and `license`/`license_url` in the plugin metadata (GPL-3.0-or-later, also stated in the description since Koha's plugin screen does not show the licence).
+- The documentation (`docs/*.pod`) now lives in the plugin directory (`Koha/Plugin/Com/OpenFifth/Libris/docs/`), so it is installed with the `.kpz` and always matches the installed version. The configure page points to it.
 
 ### Fixed
 

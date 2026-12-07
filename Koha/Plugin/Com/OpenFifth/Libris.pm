@@ -73,7 +73,11 @@ our $metadata = {
     minimum_version => '25.11.00.000',
     maximum_version => undef,
     version         => $VERSION,
-    description     => 'Koha ILL backend for Libris ILL (used in Sweden)',
+    # Koha's plugin management screen only renders some fields, not 'license', so the licence is
+    # also stated in the description.
+    description     => 'Koha ILL backend for Libris ILL (used in Sweden). Licensed under GPL-3.0-or-later.',
+    license         => 'GPL-3.0-or-later',
+    license_url     => 'https://www.gnu.org/licenses/gpl-3.0.html',
 };
 
 =pod

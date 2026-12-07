@@ -16,11 +16,10 @@ on:
     - cron: "0 6 1,15 * *"
 
 env:
-  # The backend only needs the community ILL module, so test against the community tree.
-  KOHA_REPO: https://git.koha-community.org/Koha-community/Koha.git
-  KOHA_BRANCH: 25.11.x
-  KOHA_IMAGE: "25.11"
+  # The oldest Koha the plugin supports; the .kpz declares it
+  MINIMUM_KOHA_VERSION: "25.11"
   # The build fails if the total code coverage (average of the coverage criteria) drops below this.
+  # Coverage is measured on the 25.11 (LTS) run only.
   COVERAGE_MIN: "75"
 
 jobs:
@@ -54,7 +53,7 @@ jobs:
           fi
 
   unit_tests:
-    name: Lint, unit tests and coverage
+    name: Lint, unit tests and coverage (Koha ${{ matrix.koha-version }})
     needs: guard
     if: needs.guard.outputs.skip != 'true'
     runs-on: ubuntu-latest
@@ -62,6 +61,12 @@ jobs:
       contents: read
       checks: write
       pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # main, stable and oldstable follow Koha's releases (as in the plugin template). 25.11 is
+        # the oldest supported version (an LTS) and stays in the list when it is no longer oldstable.
+        koha-version: [main, stable, oldstable, "25.11"]
 
     steps:
       - name: Checkout plugin code
@@ -69,18 +74,39 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Get Koha Version Branch Name
+        id: koha-version
+        if: matrix.koha-version != '25.11'
+        uses: "bywatersolutions/github-action-koha-get-version-by-label@v2"
+        with:
+          version-label: "${{ matrix.koha-version }}"
+
       - name: Set up environment variables
+        env:
+          MATRIX_KOHA_VERSION: ${{ matrix.koha-version }}
+          KOHA_VERSION_BRANCH: ${{ steps.koha-version.outputs.current-branch-name }}
+          KOHA_VERSION_MAJOR_MINOR: ${{ steps.koha-version.outputs.version-major-minor }}
         run: |
           IFS='/' read -r -a parts <<< "$GITHUB_REPOSITORY"
           GITHUB_REPO="${parts[1]}"
           echo "GITHUB_REPO=$GITHUB_REPO" >> $GITHUB_ENV
           echo "PLUGINS_DIR=$(pwd)/.." >> $GITHUB_ENV
           echo "SYNC_REPO=$(pwd)/../kohaclone" >> $GITHUB_ENV
+          if [ "$MATRIX_KOHA_VERSION" = "25.11" ]; then
+            echo "KOHA_BRANCH=25.11.x" >> $GITHUB_ENV
+            echo "KOHA_IMAGE=25.11" >> $GITHUB_ENV
+          elif [ "$MATRIX_KOHA_VERSION" = "main" ]; then
+            echo "KOHA_BRANCH=$KOHA_VERSION_BRANCH" >> $GITHUB_ENV
+            echo "KOHA_IMAGE=main" >> $GITHUB_ENV
+          else
+            echo "KOHA_BRANCH=$KOHA_VERSION_BRANCH" >> $GITHUB_ENV
+            echo "KOHA_IMAGE=$KOHA_VERSION_MAJOR_MINOR" >> $GITHUB_ENV
+          fi
 
       - name: Check out Koha
         run: |
           cd ..
-          git clone --branch "$KOHA_BRANCH" --single-branch --depth 1 "$KOHA_REPO" kohaclone
+          git clone --branch "$KOHA_BRANCH" --single-branch --depth 1 https://github.com/Koha-Community/Koha.git kohaclone
 
       - name: Install koha-testing-docker
         run: |
@@ -119,7 +145,7 @@ jobs:
             for f in \$(find Koha dev -name '*.pm' -o -name '*.pl'); do
               perl -c \$f || status=1
             done
-            podchecker docs/*.pod README.pod || status=1
+            podchecker Koha/Plugin/Com/OpenFifth/Libris/docs/*.pod README.pod || status=1
             exit \$status
           "
 
@@ -144,6 +170,7 @@ jobs:
           check_name: "Test Results (Koha ${{ env.KOHA_BRANCH }})"
 
       - name: Code coverage
+        if: matrix.koha-version == '25.11'
         run: |
           export KTD_HOME=$(pwd)/../koha-testing-docker
           ktd --name libris --shell --run "
@@ -168,7 +195,7 @@ jobs:
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.koha-version == '25.11'
         with:
           name: coverage
           path: |
@@ -223,7 +250,7 @@ jobs:
         with:
           release-version: ${{ github.ref_name }}
           release-name: ${{ github.event.repository.name }}
-          minimum-version: ${{ env.KOHA_IMAGE }}
+          minimum-version: ${{ env.MINIMUM_KOHA_VERSION }}
           plugin-module: ${{ steps.package.outputs.plugin_path }}
 
       - name: Create Release
