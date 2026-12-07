@@ -54,7 +54,6 @@ sub run {
     my $dbh        = C4::Context->dbh;
     my $ill_config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
     my $plugin     = Koha::Plugin::Com::OpenFifth::Libris->new( { enable_plugins => 1 } );
-    my $sg         = $plugin->status_graph;
 
     # Close at once when returned, unless close_on_return is 0 (then staff press Avsluta)
     my $close_on_return = defined $ill_config->{close_on_return} ? $ill_config->{close_on_return} : 1;
@@ -95,9 +94,6 @@ sub run {
 
         say "Looking at $old_status" if $verbose;
 
-        my $new_status      = $statuses{$old_status};
-        my $old_status_name = $sg->{$old_status}->{'name'};
-        my $new_status_name = $sg->{$new_status}->{'name'};
 
         my $old_requests = Koha::ILL::Requests->search( { status => $old_status, backend => 'Libris' } );
         while ( my $req = $old_requests->next ) {
@@ -105,42 +101,8 @@ sub run {
                 $req,
                 sub {
                     say "Looking at request" if $verbose;
-
-                    my $borrowernumber = $req->borrowernumber;
-                    my $biblionumber   = $req->biblio_id;
-                    say "borrowernumber = $borrowernumber, biblionumber = $biblionumber" if $verbose;
-
-                    # Check if the item is still on loan. This should catch both loans that have been
-                    # returned but not yet anonymized, as well as loans that have been returned and
-                    # immediately anonymized
-                    my $on_loan = $dbh->selectrow_hashref( $on_loan_sql, undef, $borrowernumber, $biblionumber );
-                    my $updated = '';
-                    if ( ( $old_status eq 'IN_ANK' && $on_loan ) || ( $old_status eq 'IN_UTL' && !$on_loan ) ) {
-                        if ( $options->{dry_run} ) {
-                            say "Dry run: would change $old_status to $new_status for illrequest_id="
-                                . $req->illrequest_id;
-                            return;
-                        }
-
-                        # Do the actual update
-                        $req->status($new_status);
-                        say "FROM $old_status to $new_status" if $verbose;
-                        $req->store;
-                        $updated = $new_status;
-                        Koha::ILL::Comment->new(
-                            {
-                                illrequest_id  => $req->illrequest_id,
-                                borrowernumber => $ill_config->{'libris_borrowernumber'},
-                                comment        => "Status ändrad från $old_status_name till $new_status_name.",
-                            }
-                        )->store();
-
-                        # Anonymize and clean up if this was a loan that was just returned
-                        $close->($req) if $close_on_return && $req->status eq 'IN_RET' && !$on_loan;
-                    } else {
-                        say "NOT going to update status" if $verbose;
-                    }
-                    say "illrequest_id=" . $req->illrequest_id . " new_status=$updated" if $verbose;
+                    my $updated = $self->update_request( $req, { %$options, plugin => $plugin, ill_config => $ill_config } );
+                    say "illrequest_id=" . $req->illrequest_id . " new_status=" . ( $updated // '' ) if $verbose;
                 }
             );
         }
@@ -170,6 +132,63 @@ sub run {
     die scalar(@errors) . " request(s) could not be updated:\n" . join( "\n", @errors ) . "\n" if @errors;
 
     return;
+}
+
+=head2 update_request
+
+  my $new_status = $processor->update_request( $request, { plugin => $plugin, ill_config => $config } );
+
+What happens to one request when circulation has changed: a received request (IN_ANK)
+whose item is now checked out becomes IN_UTL, and an IN_UTL request whose item is
+no longer checked out becomes IN_RET, with a comment, and is closed straight away
+if C<close_on_return> allows. Returns the new status, or undef if nothing changed
+(or with C<dry_run>, nothing was saved). Used by the processor and by the plugin's
+C<after_circ_action> hook, so a check-in has the effect at once. It does not
+start a transaction: callers wrap it in one.
+
+=cut
+
+sub update_request {
+    my ( $self, $req, $opts ) = @_;
+    my $plugin     = $opts->{plugin};
+    my $ill_config = $opts->{ill_config};
+    my $verbose    = $opts->{verbose};
+    my %next       = ( 'IN_ANK' => 'IN_UTL', 'IN_UTL' => 'IN_RET' );
+
+    my $old_status = $req->status;
+    my $new_status = $next{ $old_status // '' } or return;
+
+    my $on_loan = C4::Context->dbh->selectrow_hashref(
+        'SELECT issue_id FROM issues WHERE borrowernumber = ? AND itemnumber IN ( SELECT itemnumber FROM items WHERE biblionumber = ? )',
+        undef, $req->borrowernumber, $req->biblio_id
+    );
+    return unless ( $old_status eq 'IN_ANK' && $on_loan ) || ( $old_status eq 'IN_UTL' && !$on_loan );
+
+    if ( $opts->{dry_run} ) {
+        say "Dry run: would change $old_status to $new_status for illrequest_id=" . $req->illrequest_id;
+        return;
+    }
+
+    my $sg = $plugin->status_graph;
+    $req->status($new_status);
+    say "FROM $old_status to $new_status" if $verbose;
+    $req->store;
+    Koha::ILL::Comment->new(
+        {
+            illrequest_id  => $req->illrequest_id,
+            borrowernumber => $ill_config->{'libris_borrowernumber'},
+            comment        => "Status ändrad från $sg->{$old_status}{name} till $sg->{$new_status}{name}.",
+        }
+    )->store();
+
+    # Anonymize and clean up if this was a loan that was just returned
+    my $close_on_return = defined $ill_config->{close_on_return} ? $ill_config->{close_on_return} : 1;
+    if ( $close_on_return && $new_status eq 'IN_RET' ) {
+        say "Going to anonymize and clean up" if $verbose;
+        my $result = $plugin->close( { other => { stage => 'commit' }, request => $req } );
+        die "$result->{message}\n" if $result && $result->{error};
+    }
+    return $new_status;
 }
 
 1;

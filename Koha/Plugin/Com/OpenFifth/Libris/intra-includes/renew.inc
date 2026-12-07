@@ -63,7 +63,7 @@
                 <label class="ill_charge_type">Type:</label>
                 <select name="ill_charge_type">
                     [% FOREACH charge_type IN whole.ill_charge_types %]
-                    <option value="[% charge_type.code | html %]">[% charge_type.description | html %]</option>
+                    <option value="[% charge_type.code | html %]"[% IF charge_type.code == whole.ill_charge_type %] selected[% END %]>[% charge_type.description | html %]</option>
                     [% END %]
                 </select>
             </li>

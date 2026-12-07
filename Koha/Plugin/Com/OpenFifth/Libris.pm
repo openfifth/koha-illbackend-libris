@@ -251,6 +251,7 @@ sub configure {
         branches    => scalar Koha::Libraries->search( {}, { order_by => 'branchcode' } ),
         categories  => scalar Koha::Patron::Categories->search( {}, { order_by => 'categorycode' } ),
         notforloans => [ Koha::AuthorisedValues->search( { category => 'NOT_LOAN' } )->as_list ],
+        debit_types => scalar Koha::Account::DebitTypes->search( { archived => 0 }, { order_by => 'code' } ),
     );
     $self->output_html( $template->output() );
 }
@@ -372,6 +373,8 @@ sub config_fields {
         { name => 'patron_id_field',       type => 'text',     label => 'Patron identifier field',     help => 'Borrower field matched against the Libris user_id (default: cardnumber).' },
         { name => 'patron_id_field_alt',   type => 'text',     label => 'Alternative patron field',    help => 'Checked if no patron is found with the main field.' },
         { name => 'patron_id_attributes',  type => 'list',     label => 'Patron identifier attributes', help => 'Comma separated extended patron attribute codes to also look in.' },
+        { name => 'ill_charge_type',       type => 'debittype', label => 'Default fee type',            help => 'Preselected as the type when a fee is charged on receiving or renewing. Staff can still choose another.' },
+        { name => 'ill_charge_description', type => 'text',    label => 'Default fee description',     help => 'Filled in as the fee description when receiving or renewing. Staff can still change it.' },
         { name => 'item_level_holds',      type => 'bool',     label => 'Item level holds',            help => 'Place holds on the item rather than the record.' },
         { name => 'item_homebranch_equals_ill_branch', type => 'bool', label => 'Item homebranch is the ILL branch', help => 'Otherwise the patron\'s library is used.' },
         { name => 'recordid_limit',        type => 'int',      label => 'Record ID limit',             help => 'Die if more than this many copies of a record already exist (default 100).' },
@@ -1016,6 +1019,54 @@ sub new_ill_backend {
         Koha::Plugin::Com::OpenFifth::Libris::Processor::Reminders->new,
     ];
     return $self;
+}
+
+=head3 after_circ_action
+
+Hook called by Koha after a checkout or a check-in. When an item that belongs to
+one of our requests is checked out or in, the request is moved on at once
+(received to on loan, on loan to returned, and closed if C<close_on_return>
+allows), by the same code as the CircStatus processor, which stays as a safety net
+for anything this does not catch. A problem here is logged and never reaches the
+circulation, so a check-in is not stopped by it.
+
+=cut
+
+sub after_circ_action {
+    my ( $self, $params ) = @_;
+    my $ok = eval {
+        my $action = $params->{action} // '';
+        return 1 unless $action eq 'checkout' || $action eq 'checkin';
+        my $checkout = $params->{payload}{checkout} or return 1;
+        my $item = Koha::Items->find( $checkout->itemnumber ) or return 1;
+
+        my $status = $action eq 'checkin' ? 'IN_UTL' : 'IN_ANK';
+        my $requests = Koha::ILL::Requests->search(
+            {
+                backend        => 'Libris',
+                status         => $status,
+                borrowernumber => $checkout->borrowernumber,
+                biblio_id      => $item->biblionumber,
+            }
+        );
+        return 1 unless $requests->count;
+
+        require Koha::Plugin::Com::OpenFifth::Libris::Processor::CircStatus;
+        my $processor  = Koha::Plugin::Com::OpenFifth::Libris::Processor::CircStatus->new;
+        my $ill_config = load_config();
+        my $schema     = Koha::Database->new->schema;
+        while ( my $request = $requests->next ) {
+            # One transaction per request, so a failed close leaves it as it was
+            eval {
+                $schema->txn_do(
+                    sub { $processor->update_request( $request, { plugin => $self, ill_config => $ill_config } ) } );
+                1;
+            } or warn 'Libris ILL backend: illrequest_id=' . $request->illrequest_id . ': ' . clean_error($@) . "\n";
+        }
+        1;
+    };
+    warn 'Libris ILL backend: after_circ_action failed: ' . clean_error($@) . "\n" unless $ok;
+    return;
 }
 
 =head3 cronjob_nightly
@@ -1978,6 +2029,8 @@ sub receive {
             patron         => $patron,
             categorycode   => $patron->categorycode,
             ill_charge_types => $ill_charge_types,
+            ill_charge_type        => $ill_config->{ill_charge_type},
+            ill_charge_description => $ill_config->{ill_charge_description},
             title     => $request->extended_attributes->find({ type => 'title' })->value,
             author    => $request->extended_attributes->find({ type => 'author' })->value,
             lf_number => $request->orderid,
@@ -3014,6 +3067,8 @@ sub renew {
             patron         => $patron,
             categorycode   => $patron->categorycode,
             ill_charge_types => $ill_charge_types,
+            ill_charge_type        => $ill_config->{ill_charge_type},
+            ill_charge_description => $ill_config->{ill_charge_description},
             title     => $request->extended_attributes->find({ type => 'title' })->value,
             author    => $request->extended_attributes->find({ type => 'author' })->value,
             lf_number => $request->extended_attributes->find({ type => 'lf_number' })->value,

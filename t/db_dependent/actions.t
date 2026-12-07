@@ -173,6 +173,12 @@ is(
     'A copy gets the copy letter'
 );
 
+# --- receive and renew forms: the default fee type and description come from the configuration
+libris_config( { ill_charge_type => 'LOST', ill_charge_description => 'Fjärrlånsavgift' } );
+$r = $plugin->receive( { request => $request, other => {} } );
+is( $r->{ill_charge_type},        'LOST',            'receive preselects the default fee type' );
+is( $r->{ill_charge_description}, 'Fjärrlånsavgift', '... and fills in the default fee description' );
+
 # --- receive: a loan
 my $other_patron = $builder->build_object( { class => 'Koha::Patrons' } );
 $config  = libris_config( { date_due_period => 'due_date_max' } );

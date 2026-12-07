@@ -68,6 +68,11 @@
                             <option value=""></option>
                             [% FOREACH i IN itemtypes %]<option value="[% i.itemtype | html %]"[% IF i.itemtype == f.value %] selected[% END %]>[% i.itemtype | html %] ([% i.description | html %])</option>[% END %]
                         </select>
+                    [% ELSIF f.type == 'debittype' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            [% FOREACH d IN debit_types %]<option value="[% d.code | html %]"[% IF d.code == f.value %] selected[% END %]>[% d.description | html %] ([% d.code | html %])</option>[% END %]
+                        </select>
                     [% ELSIF f.type == 'branch' %]
                         <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
                             <option value=""></option>
@@ -114,6 +119,11 @@
                         <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
                             <option value=""></option>
                             [% FOREACH i IN itemtypes %]<option value="[% i.itemtype | html %]"[% IF i.itemtype == f.value %] selected[% END %]>[% i.itemtype | html %] ([% i.description | html %])</option>[% END %]
+                        </select>
+                    [% ELSIF f.type == 'debittype' %]
+                        <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
+                            <option value=""></option>
+                            [% FOREACH d IN debit_types %]<option value="[% d.code | html %]"[% IF d.code == f.value %] selected[% END %]>[% d.description | html %] ([% d.code | html %])</option>[% END %]
                         </select>
                     [% ELSIF f.type == 'branch' %]
                         <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">

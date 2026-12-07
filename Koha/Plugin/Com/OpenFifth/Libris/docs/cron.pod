@@ -28,7 +28,12 @@ C<all>, C<limit>, C<sleep> (seconds between Libris calls, default 5).
 
 =item * B<CircStatus> - updates ILL statuses from circulation: received
 requests become "on loan" when checked out, and "returned", then closed
-(anonymised and cleaned up) when checked in.
+(anonymised and cleaned up) when checked in. The plugin also does this at the
+moment of the checkout or check-in, through Koha's C<after_circ_action> hook (run
+C<misc/devel/install_plugins.pl> once after installing or upgrading, so Koha
+learns about it), so a loan returned at the desk is closed at once, and does not
+wait for the next run. The processor stays as a safety net, for example for
+check-ins made while the plugin was disabled.
 
 =item * B<Reminders> - sends the reminder letters configured in C<reminders>.
 Option: C<skip_issues_check>.

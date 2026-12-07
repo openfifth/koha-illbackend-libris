@@ -184,7 +184,21 @@ settings, and replaces both when saved.
 
 =back
 
+=head3 Fees
+
+=over 4
+
+=item * B<Default fee type> (C<ill_charge_type>) and B<Default fee description>
+(C<ill_charge_description>) - when staff receive a request or renew a loan they
+can charge the patron a fee. These are preselected as the debit type and filled
+in as the description, so staff only have to enter the amount. They can still
+choose another type or change the text. If they are not set, no type is
+preselected and the description is empty.
+
+=back
+
 =head3 Cron
+
 
 =over 4
 

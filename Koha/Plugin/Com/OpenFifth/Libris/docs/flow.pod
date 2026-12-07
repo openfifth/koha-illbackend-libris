@@ -58,8 +58,8 @@ B<ILL_ANK_KOPIA> (a copy). Nothing is sent to Libris. The reminders for items th
 F<docs/config.pod>) count from this date.
 
 =item 3. B<Utlånad> (C<IN_UTL>) - the item is checked out to the patron in the
-normal circulation module. The CircStatus processor sees it and updates the
-status. The due date comes from the Libris loan period (B<Due date source>), and
+normal circulation module. The status is updated at once, by the plugin's circulation hook
+(and by the CircStatus processor, if the hook did not run). The due date comes from the Libris loan period (B<Due date source>), and
 a loan can be renewed with "Renew" while it is on loan. Renewing only
 changes the due date in Koha, and charges the patron if you ask it to: the Libris API
 has no way to renew or extend a loan, so Libris is not told.
@@ -137,7 +137,8 @@ settings).
 
  Import       new requests and changes, from Libris
  Refresh      changes to the requests we already have, from Libris
- CircStatus   IN_UTL when checked out, IN_RET (and closing) when returned
+ CircStatus   IN_UTL when checked out, IN_RET (and closing) when returned;
+              also done at once by the circulation hook
  Reminders    reminder letters for items that have arrived and not been fetched
 
 See F<docs/cron.pod>. Everything else - arrival, reading, answering, closing -
