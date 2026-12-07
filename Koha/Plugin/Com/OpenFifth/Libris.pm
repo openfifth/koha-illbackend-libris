@@ -1195,7 +1195,7 @@ sub status_graph {
             ui_method_name => 'Levererad',                   # UI name of method leading
                                                            # to this status
             method         => 'requestitem',                    # method to this status
-            next_actions   => [ ], # buttons to add to all
+            next_actions   => [ 'OUT_AVSL' ], # buttons to add to all
                                                            # requests with this status
             ui_method_icon => 'fa-send-o',                   # UI Style class
         },
@@ -1207,7 +1207,7 @@ sub status_graph {
             ui_method_name => 'Kan reserveras',                   # UI name of method leading
                                                            # to this status
             method         => 'requestitem',                    # method to this status
-            next_actions   => [ ], # buttons to add to all
+            next_actions   => [ 'OUT_AVSL' ], # buttons to add to all
                                                            # requests with this status
             ui_method_icon => 'fa-send-o',                   # UI Style class
         },
@@ -1219,7 +1219,7 @@ sub status_graph {
             ui_method_name => 'Negativt svar',                   # UI name of method leading
                                                            # to this status
             method         => 'requestitem',                    # method to this status
-            next_actions   => [ ], # buttons to add to all
+            next_actions   => [ 'OUT_AVSL' ], # buttons to add to all
                                                            # requests with this status
             ui_method_icon => 'fa-send-o',                   # UI Style class
         },
@@ -1231,7 +1231,7 @@ sub status_graph {
             ui_method_name => 'Levererad',                   # UI name of method leading
                                                            # to this status
             method         => 'requestitem',                    # method to this status
-            next_actions   => [ ], # buttons to add to all
+            next_actions   => [ 'OUT_AVSL' ], # buttons to add to all
                                                            # requests with this status
             ui_method_icon => 'fa-send-o',                   # UI Style class
         },
@@ -1243,7 +1243,7 @@ sub status_graph {
             ui_method_name => 'Reserverad',                   # UI name of method leading
                                                            # to this status
             method         => 'requestitem',                    # method to this status
-            next_actions   => [ ], # buttons to add to all
+            next_actions   => [ 'OUT_AVSL' ], # buttons to add to all
                                                            # requests with this status
             ui_method_icon => 'fa-send-o',                   # UI Style class
         },
@@ -1255,7 +1255,7 @@ sub status_graph {
             ui_method_name => 'Uteliggande',                   # UI name of method leading
                                                            # to this status
             method         => 'requestitem',                    # method to this status
-            next_actions   => [ 'OUT_LAST' ], # buttons to add to all
+            next_actions   => [ 'OUT_LAST', 'OUT_AVSL' ], # buttons to add to all
                                                            # requests with this status
             ui_method_icon => 'fa-send-o',                   # UI Style class
         },
@@ -1267,9 +1267,27 @@ sub status_graph {
             ui_method_name => 'Läst',                   # UI name of method leading
                                                            # to this status
             method         => 'set_status_read',                    # method to this status
-            next_actions   => [ ], # buttons to add to all
+            next_actions   => [ 'OUT_AVSL' ], # buttons to add to all
                                                            # requests with this status
             ui_method_icon => 'fa-send-o',                   # UI Style class
+        },
+        OUT_REM => {
+            prev_actions => [ ],
+            id             => 'OUT_REM',
+            name           => 'Utlån Remitterad',
+            ui_method_name => 'Remitterad',
+            method         => 'requestitem',
+            next_actions   => [ 'OUT_LAST', 'OUT_AVSL' ],
+            ui_method_icon => 'fa-send-o',
+        },
+        OUT_AVSL => {
+            prev_actions => [ ],
+            id             => 'OUT_AVSL',
+            name           => 'Utlån Avslutad',
+            ui_method_name => 'Avsluta',
+            method         => 'close',
+            next_actions   => [  ],
+            ui_method_icon => 'fa-stop',
         },
 
         ### Incoming ###
@@ -1580,8 +1598,9 @@ sub close {
         # The status given to requests here should result in the requests being hidden
         # from the regular view in the staff client
         my $old_status_name = $sg->{ $request->status }->{ 'name' };
-        my $new_status_name = $sg->{ 'IN_AVSL' }->{ 'name' };
-        $request->status( 'IN_AVSL' );
+        my $closed_status   = $request->status =~ /^OUT_/ ? 'OUT_AVSL' : 'IN_AVSL';
+        my $new_status_name = $sg->{ $closed_status }->{ 'name' };
+        $request->status( $closed_status );
         # Anonymize (replace actual borrowernumber with that of anonymous patron)
         my $anon = C4::Context->preference( 'AnonymousPatron' );
         $request->borrowernumber( $anon );

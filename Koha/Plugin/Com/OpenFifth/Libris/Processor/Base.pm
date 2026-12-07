@@ -139,7 +139,7 @@ sub _process_request {
     # If this request is marked with a "local" status we skip to the next request
     if ( Koha::ILL::Requests->find( { orderid => $req->{'lf_number'} } ) ) {
         my $old_stat = Koha::ILL::Requests->find( { orderid => $req->{'lf_number'} } )->status;
-        return if ( $old_stat && ( $old_stat eq 'IN_UTL' || $old_stat eq 'IN_RET' || $old_stat eq 'IN_AVSL' ) );
+        return if ( $old_stat && ( $old_stat eq 'IN_UTL' || $old_stat eq 'IN_RET' || $old_stat eq 'IN_AVSL' || $old_stat eq 'OUT_AVSL' ) );
     }
 
     return unless $req->{'request_id'};

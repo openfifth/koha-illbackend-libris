@@ -91,6 +91,15 @@ like(
     qr/Status ändrad från .* till .*/, 'A comment records the change'
 );
 
+# --- A request to us is closed as OUT_AVSL
+my ($lending) = make_request( { status => 'OUT_LEV' } );
+close_it($lending);
+is( Koha::ILL::Requests->find( $lending->id )->status, 'OUT_AVSL', 'A request to us is closed as OUT_AVSL' );
+like(
+    Koha::ILL::Comments->search( { illrequest_id => $lending->id } )->next->comment,
+    qr/Utlån Levererad till Utlån Avslutad/, '... and the comment names both statuses'
+);
+
 # --- A record with an item of another type is kept
 my ( $shared, undef, $shared_biblio, $shared_item ) = make_request();
 my $other_type = $builder->build_object( { class => 'Koha::ItemTypes' } );

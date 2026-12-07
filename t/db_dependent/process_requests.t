@@ -143,6 +143,19 @@ is(
     'No hold is placed for a request we received'
 );
 
+# A Remitterad request to us is imported (OUT_REM), and left alone once it is closed
+my $remitted = sample_request(
+    {
+        lf_number         => '9007', request_id => 'Tst-9007', active_library => 'Tst', bib_id => '', status => 'Remitterad',
+        receiving_library => { name => 'Testbib', library_code => $lib_code }
+    }
+);
+process( $remitted, { mode => 'recent' } );
+is( request('9007')->status, 'OUT_REM', 'A Remitterad request to us is imported as OUT_REM' );
+request('9007')->status('OUT_AVSL')->store;
+process( $remitted, { mode => 'recent' } );
+is( request('9007')->status, 'OUT_AVSL', 'A closed request to us (OUT_AVSL) is not touched' );
+
 # The same library again: not added twice, and only changed if update_library_data is 1
 $libris->redefine( get_data => sub { return { libraries => [ { name => 'Nytt namn', address1 => 'Gatan 2' } ] } } );
 my $call = sub { Koha::Plugin::Com::OpenFifth::Libris::upsert_receiving_library( $config, $lib_code ) };

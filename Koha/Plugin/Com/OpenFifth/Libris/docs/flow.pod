@@ -77,12 +77,13 @@ follows from Libris and from circulation.
 
 =head2 Requests we received: lending (OUT_)
 
- OUT_UTEL  =>  OUT_LAST  =>  respond  =>  OUT_LEV / OUT_KANRES / OUT_RESAD / OUT_NEG
+ OUT_UTEL / OUT_REM  =>  OUT_LAST  =>  respond  =>  OUT_LEV / OUT_KANRES / OUT_RESAD / OUT_NEG  =>  OUT_AVSL
 
 =over 4
 
-=item 1. B<Uteliggande> (C<OUT_UTEL>) - another library has asked us for something.
-Import fetches it; it needs to be read.
+=item 1. B<Uteliggande / Remitterad> (C<OUT_UTEL>, C<OUT_REM>) - another library has
+asked us for something, or a request has been sent on to us. Import fetches it;
+it needs to be read.
 
 =item 2. B<Läst> (C<OUT_LAST>) - staff mark it as read ("Läst"), which tells Libris.
 
@@ -114,10 +115,12 @@ defined by Libris:
 The status that results is the one Libris reports back, for example C<OUT_NEG>
 for "Finns ej", C<OUT_LEV> for "Levererad" and C<OUT_RESAD> for a reservation.
 
-=back
+=item 4. B<Avslutad> (C<OUT_AVSL>) - when the request is done, staff close it
+("Avsluta") from any of these statuses. It is closed like a borrowed one: the
+request is anonymised and the record and item Koha made for it are removed (see the B<Closing requests>
+settings).
 
-These are not closed in Koha as the borrowed ones are: nothing was created in
-Koha for them except the request.
+=back
 
 =head2 What runs by itself
 

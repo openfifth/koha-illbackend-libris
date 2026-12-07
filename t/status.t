@@ -43,6 +43,14 @@ foreach my $code ( values %expected ) {
     ok( exists $graph->{"IN_$code"}, "IN_$code is in the status graph" );
 }
 
+# Requests to us can be Remitterad too, and can be closed like the ones we placed
+ok( exists $graph->{OUT_REM},  'OUT_REM is in the status graph' );
+ok( exists $graph->{OUT_AVSL}, 'OUT_AVSL is in the status graph' );
+is( $graph->{OUT_AVSL}{method}, 'close', 'OUT_AVSL is reached with close' );
+my @no_close = grep { /^OUT_/ && $_ ne 'OUT_AVSL' && !grep { $_ eq 'OUT_AVSL' } @{ $graph->{$_}{next_actions} } } keys %$graph;
+is_deeply( \@no_close, [], 'Every status of a request to us can be closed' );
+ok( ( grep { $_ eq 'OUT_LAST' } @{ $graph->{OUT_REM}{next_actions} } ), 'A Remitterad request to us can be marked as read' );
+
 # The graph hangs together
 my @problems;
 foreach my $key ( sort keys %$graph ) {

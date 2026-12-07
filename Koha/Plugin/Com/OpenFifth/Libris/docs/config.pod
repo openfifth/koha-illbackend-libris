@@ -19,7 +19,7 @@ anonymises it, which Koha can not do without this preference.
 
 =item * B<ILLHiddenRequestStatuses> - statuses separated with C<|> that are
 hidden from the default list on the ILL page. Libraries with many requests will
-want to hide the closed ones: C<IN_AVSL>. See L</Statuses> for the codes.
+want to hide the closed ones: C<IN_AVSL|OUT_AVSL>. See L</Statuses> for the codes.
 
 =item * B<ILLOpacbackends> - the backends patrons can use in the OPAC, separated
 with C<|>. Libris does not let patrons place requests (see L</Tips and tricks>).
@@ -220,6 +220,8 @@ B<ILLHiddenRequestStatuses> and for reports, are:
  IN_KANRES ... Kan reserveras          OUT_KANRES ... Kan reserveras
  IN_RES ...... Reservation             OUT_RESAD .... Reserverad
  IN_RESAD .... Reserverad              OUT_NEG ...... Negativt svar
+                                       OUT_REM ...... Remitterad
+                                       OUT_AVSL ..... Avslutad
  IN_LEV ...... Levererad
  IN_NEG ...... Negativt svar
  IN_MAK ...... Makulerad
