@@ -40,8 +40,11 @@ of these as long as they are present.
 
 =item 2. Open the plugin's configuration page and press "Import legacy backend
 configuration". This reads the YAML file named in koha-conf.xml and saves it as
-the plugin's settings. (Until a configuration is saved, the plugin reads that
-file directly, so nothing stops working while you switch.)
+the plugin's settings. Only the settings in the file are changed (a library in the
+file replaces the same sigil; the others, and the settings the file does not have,
+stay as they are), and what was changed is highlighted. (Until a configuration is
+saved, the plugin reads that file directly, so nothing stops working while you
+switch.)
 
 =item 3. Check the values, save, make sure the B<AnonymousPatron> preference is
 set (closing requests needs it), and change the cron jobs to the plugin's cron
@@ -62,7 +65,8 @@ hold. Migrating therefore has two steps.
 
 =item 1. B<Settings.> On the configuration page press "Import bm_librisill plugin
 settings". The API keys (one sigil per line), the item type and the not-for-loan
-status are copied. Values already set are not overwritten. Set the remaining
+status are copied, replacing those settings if they were set, and nothing else is
+changed. What was changed is highlighted. Set the remaining
 options (unknown patron, ILL branch and so on) by hand.
 
 =item 2. B<Items in flight.> Run

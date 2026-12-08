@@ -64,6 +64,10 @@ ok(
     $field{ill_itemtype} && $field{disable_cron_hook} && $field{cron_modes} && $field{close_on_return},
     'The settings are on the page, including the cron ones and close_on_return'
 );
+is( $field{close_on_return}{value}, 1, 'A setting that is not saved shows its default (close on return)' );
+is( $field{patron_id_field}{value}, 'cardnumber', '... also for text settings' );
+is( $field{cron_modes}{value}, 'outgoing', '... and lists' );
+is( $field{ill_branch}{value}, '', 'A setting without a default is empty' );
 is( $field{disable_cron_hook}{section}, 'cron', 'The cron settings are in their own section' );
 ok( !$p->{cron_hook_disabled}, 'The cron hook is shown as enabled by default' );
 
@@ -166,6 +170,8 @@ like(
     'bm_librisill settings are imported'
 );
 is( plugin()->get_config->{libraries}{New}{libris_key}, 'newkey', '... and saved' );
+like( $p->{messages}[1] // $p->{messages}[0], qr/changed by the import/, '... and the import says what it changed' );
+is( ( grep { $_->{sigil} eq 'New' } @{ $p->{libraries} } )[0]{changed}, 'new', '... marking the added library' );
 ok(
     ( grep { /bm_librisill plugin is installed/ } @{ $p->{warnings} } ),
     'The page warns that bm_librisill is still installed'

@@ -11,7 +11,7 @@ Saving, loading and the legacy fallback of the plugin configuration.
 use Modern::Perl;
 use utf8;
 use File::Temp qw( tempdir );
-use Test::More tests => 9;
+use Test::More tests => 13;
 use Test::MockModule;
 use Test::Exception;
 
@@ -69,6 +69,29 @@ $plugin->import_legacy_config;
 is_deeply(
     plugin()->get_config->{libraries}, { Old => { libris_key => 'oldkey' } },
     'import_legacy_config saves the legacy file as the configuration'
+);
+
+# An import only changes what the file has: the rest stays as it is, and what it does not
+# mention is not touched. Then what changed is reported.
+$plugin->save_config(
+    {
+        libraries => { Other => { libris_key => 'o' }, Old => { libris_key => 'stale' } }, ill_branch => 'B',
+        ill_callnumber => 'Mine'
+    }
+);
+my $before = plugin()->get_config;
+$plugin->import_legacy_config;
+my $after = plugin()->get_config;
+is_deeply(
+    $after->{libraries}, { Other => { libris_key => 'o' }, Old => { libris_key => 'oldkey' } },
+    'An import overwrites the libraries it has and keeps the others'
+);
+is( $after->{ill_branch},    'B',        '... keeps a setting the file does not have' );
+is( $after->{ill_callnumber}, 'Fjärrlån', '... and overwrites one that it has' );
+is_deeply(
+    $plugin->changed_settings( $before, $after ),
+    { fields => { ill_callnumber => 1 }, libraries => { Old => 'key' }, other => [] },
+    'changed_settings names the settings, and the libraries, that the import changed'
 );
 
 $schema->storage->txn_rollback;

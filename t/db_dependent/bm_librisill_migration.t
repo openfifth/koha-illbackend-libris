@@ -47,12 +47,14 @@ bm_setting( itemtype   => $bm_itemtype->itemtype );
 bm_setting( notforloan => '0' );
 
 my $plugin = plugin();
-$plugin->save_config( { libraries => { Tst => { libris_key => 'ourkey' } }, ill_notforloan => 3 } );
+$plugin->save_config( { libraries => { Tst => { libris_key => 'ourkey' }, Mine => { libris_key => 'minekey' } }, ill_notforloan => 3, ill_branch => 'KEEP' } );
 my $merged = $plugin->import_bm_config;
-is( $merged->{libraries}{Tst}{libris_key}, 'ourkey', 'A key that is already configured is not overwritten' );
+is( $merged->{libraries}{Tst}{libris_key}, 'bmkey1', 'A key that bm_librisill has replaces the configured one' );
+is( $merged->{libraries}{Mine}{libris_key}, 'minekey', '... and a library it does not have is kept' );
+is( $merged->{ill_branch}, 'KEEP', '... as is a setting it does not have' );
 is( $merged->{libraries}{Abc}{libris_key}, 'bmkey2', 'A sigil from bm_librisill is added with its key' );
 is( $merged->{ill_itemtype},               $bm_itemtype->itemtype, 'The item type is copied' );
-is( $merged->{ill_notforloan},             3,                      'An existing not for loan status is kept' );
+is( $merged->{ill_notforloan},             0,                      'The not for loan status it has replaces the configured one' );
 is( $merged->{ill_callnumber},             'FJÄRRLÅN',             'The call number bm_librisill uses is set' );
 is_deeply( plugin()->get_config, $merged, '... and the result is saved' );
 

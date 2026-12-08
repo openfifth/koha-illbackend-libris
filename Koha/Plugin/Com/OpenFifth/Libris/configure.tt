@@ -27,6 +27,7 @@
     [% FOREACH e IN errors %]<div class="alert alert-danger">[% e | html %]</div>[% END %]
     [% FOREACH w IN warnings %]<div class="alert alert-warning">[% w | html %]</div>[% END %]
 
+    <style>.libris-changed { background: #fff3cd; border-left: 4px solid #ffc107; padding: 4px 8px; }</style>
     <form method="post" id="libris_config">
         <input type="hidden" name="class" value="[% CLASS | html %]" />
         <input type="hidden" name="method" value="[% METHOD | html %]" />
@@ -45,7 +46,7 @@
                 <tbody>
                 [% FOREACH l IN libraries %]
                     <tr>
-                        <td><input type="text" name="lib_sigil" value="[% l.sigil | html %]" size="10" readonly="readonly" /></td>
+                        <td><input type="text" name="lib_sigil" value="[% l.sigil | html %]" size="10" readonly="readonly" />[% IF l.changed %] <span class="badge text-bg-warning">[% l.changed == 'new' ? 'Added by the import' : 'Key changed by the import' %]</span>[% END %]</td>
                         <td><input type="password" name="lib_key" value="" size="50" autocomplete="new-password" placeholder="Saved: leave empty to keep" /></td>
                         <td><button type="button" class="btn btn-default btn-sm libris_remove_lib"><i class="fa fa-trash"></i> Remove</button></td>
                     </tr>
@@ -89,7 +90,7 @@
             </p>
             <ol>
             [% FOREACH f IN fields %][% NEXT UNLESS f.section == 'cron' %]
-                <li>
+                <li[% IF changed.${f.name} %] class="libris-changed"[% END %]>
                     <label for="cfg_[% f.name | html %]">[% f.label | html %]:</label>
                     [% IF f.type == 'itemtype' %]
                         <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
@@ -132,6 +133,7 @@
                         <input type="text" name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]" value="[% f.value | html %]" size="[% f.type == 'int' ? 8 : 40 %]" />
                     [% END %]
                     <div class="hint">[% f.help | html %]</div>
+                    [% IF changed.${f.name} %]<span class="badge text-bg-warning">Changed by the import</span>[% END %]
                 </li>
             [% END %]
             </ol>
@@ -141,7 +143,7 @@
             <legend>Settings</legend>
             <ol>
             [% FOREACH f IN fields %][% NEXT IF f.section == 'cron' %]
-                <li>
+                <li[% IF changed.${f.name} %] class="libris-changed"[% END %]>
                     <label for="cfg_[% f.name | html %]">[% f.label | html %]:</label>
                     [% IF f.type == 'itemtype' %]
                         <select name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]">
@@ -184,6 +186,7 @@
                         <input type="text" name="cfg_[% f.name | html %]" id="cfg_[% f.name | html %]" value="[% f.value | html %]" size="[% f.type == 'int' ? 8 : 40 %]" />
                     [% END %]
                     <div class="hint">[% f.help | html %]</div>
+                    [% IF changed.${f.name} %]<span class="badge text-bg-warning">Changed by the import</span>[% END %]
                 </li>
             [% END %]
             </ol>

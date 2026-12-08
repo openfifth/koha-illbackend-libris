@@ -41,8 +41,9 @@ Configure.
 
 The page has a table of libraries (sigil and Libris API key), one form field for
 each setting below, and a JSON box for the two structured settings
-(B<subfields_for_942> and B<reminders>). Settings left empty are "not set", which
-is not always the same as 0; the defaults are given below. The settings are saved
+(B<subfields_for_942> and B<reminders>). A setting that has not been saved shows the
+default the plugin uses, so you see what is in effect. Where there is no sensible
+default the field is empty, which means "not set"; the defaults are given below. The settings are saved
 as JSON in the plugin's data. Until something has been saved, the plugin falls
 back to the configuration file of the old backend, if there is one. See
 F<docs/migration.pod> for the buttons that import the old settings.

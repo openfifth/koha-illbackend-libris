@@ -213,6 +213,7 @@ sub configure {
 
     my $op = $cgi->param('op') // '';
     my ( @messages, @errors );
+    my $before = $op =~ /^cud-import/ ? eval { $self->get_config } || {} : undef;
 
     if ( $op eq 'cud-save' ) {
         my $config = $self->_config_from_cgi( $cgi, $self->get_config );
@@ -243,13 +244,24 @@ sub configure {
 
     my $config = $self->get_config;
 
+    # After an import: what it changed, to highlight
+    my $changed = $before ? $self->changed_settings( $before, $config ) : { fields => {}, libraries => {}, other => [] };
+    if ($before) {
+        my $n = scalar( keys %{ $changed->{fields} } ) + scalar( keys %{ $changed->{libraries} } ) + scalar( @{ $changed->{other} } );
+        push @messages, $n
+            ? "$n setting" . ( $n == 1 ? '' : 's' ) . ' changed by the import, highlighted below'
+                . ( @{ $changed->{other} } ? ' (and in the advanced box: ' . join( ', ', @{ $changed->{other} } ) . ')' : '' ) . '.'
+            : 'The import changed nothing.';
+    }
+
     my $template = $self->get_template( { file => 'configure.tt' } );
     my @fields   = map { +{ %$_, value => $self->_field_value( $_, $config ) } } @{ $self->config_fields };
     # The keys are never sent to the browser
-    my @libs = map { +{ sigil => $_ } } sort keys %{ $config->{libraries} || {} };
+    my @libs = map { +{ sigil => $_, changed => $changed->{libraries}{$_} } } sort keys %{ $config->{libraries} || {} };
 
     $template->param(
         fields      => \@fields,
+        changed     => $changed->{fields},
         cron_hook_disabled => $config->{disable_cron_hook} ? 1 : 0,
         libraries   => \@libs,
         advanced    => encode_json_pretty( { map { $_ => $config->{$_} } grep { defined $config->{$_} } @ADVANCED_KEYS } ),
@@ -370,36 +382,97 @@ sub config_fields {
         { name => 'ill_itemtype',          type => 'itemtype', label => 'ILL item type',               help => 'Item type for items created for ILL documents.' },
         { name => 'ill_closed_itemtype',   type => 'itemtype', label => 'Closed ILL item type',        help => 'Item type used when an ILL is done. Use the same as the ILL item type to not differentiate.' },
         { name => 'ill_callnumber',        type => 'text',     label => 'Call number',                 help => 'Call number added to all items created by ILL.' },
-        { name => 'ill_notforloan',        type => 'notforloan', label => 'Not for loan status',       help => 'Must exist in the NOT_LOAN authorised value category. Default 0.' },
+        { name => 'ill_notforloan',        type => 'notforloan', default => 0, label => 'Not for loan status',       help => 'Must exist in the NOT_LOAN authorised value category. Default 0.' },
         { name => 'unknown_patron',        type => 'int',      label => 'Unknown patron (borrowernumber)', help => 'Dummy patron used when a real patron can not be found.' },
         { name => 'unknown_biblio',        type => 'int',      label => 'Unknown biblio (biblionumber)',   help => 'Dummy record used when a real record can not be found.' },
         { name => 'libris_borrowernumber', type => 'int',      label => 'Libris patron (borrowernumber)',  help => 'Patron that automatic ILL comments are added as.' },
         { name => 'partner_code',          type => 'category', label => 'Partner library category',    help => 'Patron category that lending libraries are added to.' },
-        { name => 'update_library_data',   type => 'bool',     label => 'Update library data',         help => 'Update saved partner library patrons when data is fetched again.' },
-        { name => 'close_article_request_on_receive', type => 'bool', label => 'Close article requests on receive', help => 'Close (delete record and item, anonymise request) immediately when an article/copy is received.' },
-        { name => 'delete_article_request_on_close',  type => 'bool', label => 'Delete article requests on close',  help => 'Delete the whole request when a Kopia request is closed. Irreversible.' },
-        { name => 'close_on_return',       type => 'bool',     label => 'Close requests when returned', help => 'Yes (the default when not set): when the patron returns a loan the request is closed at once (anonymised, item and record deleted). No: it stops at Återlämnad and stays in the ILL list, with the item in the catalogue, until staff press Avsluta. Use No if items must be sent back to the lending library before they are removed.' },
-        { name => 'patron_id_field',       type => 'text',     label => 'Patron identifier field',     help => 'Borrower field matched against the Libris user_id (default: cardnumber).' },
+        { name => 'update_library_data',   type => 'bool', default => 0,     label => 'Update library data',         help => 'Update saved partner library patrons when data is fetched again.' },
+        { name => 'close_article_request_on_receive', type => 'bool', default => 0, label => 'Close article requests on receive', help => 'Close (delete record and item, anonymise request) immediately when an article/copy is received.' },
+        { name => 'delete_article_request_on_close',  type => 'bool', default => 0, label => 'Delete article requests on close',  help => 'Delete the whole request when a Kopia request is closed. Irreversible.' },
+        { name => 'close_on_return',       type => 'bool', default => 1,     label => 'Close requests when returned', help => 'Yes (the default when not set): when the patron returns a loan the request is closed at once (anonymised, item and record deleted). No: it stops at Återlämnad and stays in the ILL list, with the item in the catalogue, until staff press Avsluta. Use No if items must be sent back to the lending library before they are removed.' },
+        { name => 'patron_id_field',       type => 'text', default => 'cardnumber',     label => 'Patron identifier field',     help => 'Borrower field matched against the Libris user_id (default: cardnumber).' },
         { name => 'patron_id_field_alt',   type => 'text',     label => 'Alternative patron field',    help => 'Checked if no patron is found with the main field.' },
         { name => 'patron_id_attributes',  type => 'list',     label => 'Patron identifier attributes', help => 'Comma separated extended patron attribute codes to also look in.' },
         { name => 'ill_charge_type',       type => 'debittype', label => 'Default fee type',            help => 'Preselected as the type when a fee is charged on receiving or renewing. Staff can still choose another.' },
         { name => 'ill_charge_description', type => 'text',    label => 'Default fee description',     help => 'Filled in as the fee description when receiving or renewing. Staff can still change it.' },
-        { name => 'item_level_holds',      type => 'bool',     label => 'Item level holds',            help => 'Place holds on the item rather than the record.' },
-        { name => 'item_homebranch_equals_ill_branch', type => 'bool', label => 'Item homebranch is the ILL branch', help => 'Otherwise the patron\'s library is used.' },
-        { name => 'recordid_limit',        type => 'int',      label => 'Record ID limit',             help => 'Die if more than this many copies of a record already exist (default 100).' },
+        { name => 'item_level_holds',      type => 'bool', default => 0,     label => 'Item level holds',            help => 'Place holds on the item rather than the record.' },
+        { name => 'item_homebranch_equals_ill_branch', type => 'bool', default => 0, label => 'Item homebranch is the ILL branch', help => 'Otherwise the patron\'s library is used.' },
+        { name => 'recordid_limit',        type => 'int', default => 100,      label => 'Record ID limit',             help => 'Die if more than this many copies of a record already exist (default 100).' },
         { name => 'date_due_period',       type => 'choice',   label => 'Due date source',             help => 'Which Libris loan period becomes the due date.', options => [ 'due_date_guar', 'due_date_max' ] },
-        { name => 'disable_cron_hook',     type => 'bool',     section => 'cron', label => 'Disable the plugin cron hook', help => 'Yes if you run the processors from your own crontab lines (process_ill_backend_wide_processors.pl), so plugins_nightly.pl does not run them a second time. Default: No (the hook runs).' },
-        { name => 'cron_modes',            type => 'list',     section => 'cron', label => 'Modes fetched by the cron hook', help => 'Comma separated Libris modes (recent, incoming, may_reserve, notfullfilled, delivered, outgoing) that the hook imports for every sigil. Default: outgoing.' },
+        { name => 'disable_cron_hook',     type => 'bool', default => 0,     section => 'cron', label => 'Disable the plugin cron hook', help => 'Yes if you run the processors from your own crontab lines (process_ill_backend_wide_processors.pl), so plugins_nightly.pl does not run them a second time. Default: No (the hook runs).' },
+        { name => 'cron_modes',            type => 'list', default => ['outgoing'],     section => 'cron', label => 'Modes fetched by the cron hook', help => 'Comma separated Libris modes (recent, incoming, may_reserve, notfullfilled, delivered, outgoing) that the hook imports for every sigil. Default: outgoing.' },
         { name => 'libris_api_url',        type => 'text',     label => 'Libris API URL (optional)',   help => 'Override the Libris ILL API base URL, e.g. for testing.' },
     ];
 }
 
 sub _field_value {
     my ( $self, $field, $config ) = @_;
-    my $v = $config->{ $field->{name} };
+    my $v = $config->{ $field->{name} } // $field->{default};
     return '' unless defined $v;
     return join( ', ', @$v ) if ref $v eq 'ARRAY';
     return $v;
+}
+
+# What the settings are in effect: the saved value, or else the default the code uses
+sub _effective_value {
+    my ( $self, $field, $config ) = @_;
+    return $self->_field_value( $field, $config );
+}
+
+=head3 changed_settings
+
+  my $changed = $plugin->changed_settings( $before, $after );
+
+Compares two configurations as the configuration page shows them (a setting that
+is not saved counts as its default) and returns C<< { fields => { name => 1 },
+libraries => { sigil => 'new' | 'key' }, other => [ names ] } >>: the settings
+whose value changed, the libraries that were added or got another key, and any
+other (structured) settings that changed. Used to highlight what an import did.
+
+=cut
+
+sub changed_settings {
+    my ( $self, $before, $after ) = @_;
+    my $changed = { fields => {}, libraries => {}, other => [] };
+    my %known = map { $_->{name} => 1 } @{ $self->config_fields };
+    foreach my $f ( @{ $self->config_fields } ) {
+        $changed->{fields}{ $f->{name} } = 1
+            if $self->_effective_value( $f, $before ) ne $self->_effective_value( $f, $after );
+    }
+    foreach my $sigil ( keys %{ $after->{libraries} || {} } ) {
+        my $old = $before->{libraries}{$sigil};
+        if ( !$old ) { $changed->{libraries}{$sigil} = 'new' }
+        elsif ( ( $old->{libris_key} // '' ) ne ( $after->{libraries}{$sigil}{libris_key} // '' ) ) {
+            $changed->{libraries}{$sigil} = 'key';
+        }
+    }
+    my $json = JSON->new->canonical;
+    foreach my $k ( sort keys %$after ) {
+        next if $known{$k} || $k eq 'libraries';
+        push @{ $changed->{other} }, $k
+            if $json->encode( $before->{$k} // undef ) ne $json->encode( $after->{$k} );
+    }
+    return $changed;
+}
+
+# Settings from an import go over the saved ones, but only the settings the import has: what it
+# does not mention stays as it is (a saved value, or else the default)
+sub _merge_config {
+    my ( $existing, $incoming ) = @_;
+    my $merged = { %$existing, libraries => { %{ $existing->{libraries} || {} } } };
+    foreach my $k ( keys %$incoming ) {
+        next unless defined $incoming->{$k};
+        if ( $k eq 'libraries' ) {
+            next unless ref $incoming->{$k} eq 'HASH';
+            foreach my $sigil ( keys %{ $incoming->{libraries} } ) {
+                $merged->{libraries}{$sigil} = { %{ $merged->{libraries}{$sigil} || {} }, %{ $incoming->{libraries}{$sigil} } };
+            }
+        } else {
+            $merged->{$k} = $incoming->{$k};
+        }
+    }
+    return $merged;
 }
 
 # Build a config hash from the submitted form. Empty values are left out, so
@@ -560,8 +633,9 @@ sub _decrypt_secret {
 =head3 import_legacy_config
 
 Reads the YAML file named by C<interlibrary_loans/libris_config> in koha-conf.xml
-(the configuration of the old Base.pm backend) and saves it as the plugin
-configuration. This is the only place YAML is used.
+(the configuration of the old Base.pm backend) and saves what it has into the
+plugin configuration. Only the settings in the file are changed; everything else
+stays as it is. This is the only place YAML is used.
 
 =cut
 
@@ -571,7 +645,7 @@ sub import_legacy_config {
     require YAML::XS;
     my $config = YAML::XS::LoadFile($file);
     die "$file is not a YAML mapping\n" unless ref $config eq 'HASH';
-    return $self->save_config($config);
+    return $self->save_config( _merge_config( $self->get_config, $config ) );
 }
 
 sub _legacy_config_file {
@@ -582,26 +656,24 @@ sub _legacy_config_file {
 =head3 import_bm_config
 
 Copies the settings of the C<bm_librisill> plugin (API keys, item type and not
-for loan status) into this plugin's configuration, without overwriting values
-that are already set here.
+for loan status) into this plugin's configuration. Only the settings that
+bm_librisill has are changed; everything else stays as it is.
 
 =cut
 
 sub import_bm_config {
     my ($self) = @_;
     my $bm = _bm_plugin_data() or die "The bm_librisill plugin has no saved configuration\n";
-    my $config = $self->get_config;
-
+    my %incoming;
     if ( $bm->{apikeys} ) {
         require YAML::XS;
         my $keys = YAML::XS::Load( _to_bytes( $bm->{apikeys} ) );
-        foreach my $sigil ( keys %$keys ) {
-            $config->{libraries}{$sigil}{libris_key} //= $keys->{$sigil};
-        }
+        $incoming{libraries}{$_} = { libris_key => $keys->{$_} } for keys %$keys;
     }
-    $config->{ill_itemtype}   //= $bm->{itemtype}   if $bm->{itemtype};
-    $config->{ill_notforloan} //= $bm->{notforloan} if defined $bm->{notforloan} && $bm->{notforloan} ne '';
-    $config->{ill_callnumber} //= 'FJÄRRLÅN';    # hardcoded by bm_librisill
+    $incoming{ill_itemtype}   = $bm->{itemtype}   if $bm->{itemtype};
+    $incoming{ill_notforloan} = $bm->{notforloan} if defined $bm->{notforloan} && $bm->{notforloan} ne '';
+    my $config = _merge_config( $self->get_config, \%incoming );
+    $config->{ill_callnumber} //= 'FJÄRRLÅN';    # hardcoded by bm_librisill, so not a setting that can overwrite one
     return $self->save_config($config);
 }
 
