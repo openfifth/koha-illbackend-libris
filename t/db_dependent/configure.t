@@ -58,7 +58,7 @@ sub configure {
 my $p = configure();
 is( $html,                       'html', 'The page is output' );
 is( scalar @{ $p->{messages} },  0,      'No messages when nothing was done' );
-is( scalar @{ $p->{libraries} }, 2,      'Two empty library rows are offered when nothing is configured' );
+is( scalar @{ $p->{libraries} }, 0,      'No library rows when nothing is configured (the page adds rows)' );
 my %field = map { $_->{name} => $_ } @{ $p->{fields} };
 ok(
     $field{ill_itemtype} && $field{disable_cron_hook} && $field{cron_modes} && $field{close_on_return},
@@ -110,10 +110,30 @@ $saved = plugin()->get_config;
 ok( !exists $saved->{reminders}, 'Settings not on the page are dropped when it is saved' );
 $p = configure( op => 'cud-save', lib_sigil => ['Tst'], lib_key => ['k'], advanced => '{"subfields_for_942":{"n":1}}' );
 
+# --- The API keys are encrypted, never shown, and kept when the key is left empty
+my $raw = $schema->resultset('PluginData')->search( { plugin_class => ref plugin(), plugin_key => 'config' } )->first->plugin_value;
+unlike( $raw, qr/k1|k2/, 'The stored configuration does not contain the API keys' );
+like( $raw, qr/enc1:[0-9a-f]+/, '... but encrypted ones' );
+ok( !grep( { exists $_->{libris_key} } @{ $p->{libraries} } ), 'The keys are not given to the template' );
+$p = configure( op => 'cud-save', lib_sigil => [ 'Tst', 'Abc' ], lib_key => [ '', 'changed' ], advanced => '{}' );
+is( plugin()->get_config->{libraries}{Tst}{libris_key}, 'k',       'An empty key keeps the saved one' );
+is( plugin()->get_config->{libraries}{Abc}{libris_key}, 'changed', '... and a typed one replaces it' );
+$p = configure( op => 'cud-save', lib_sigil => ['Tst'], lib_key => [''], advanced => '{}' );
+is_deeply( [ sort keys %{ plugin()->get_config->{libraries} } ], ['Tst'], 'A library left out of the form is removed' );
+# A key saved by an earlier version, in plain text, is encrypted when the page is opened
+$schema->resultset('PluginData')->search( { plugin_class => ref plugin(), plugin_key => 'config' } )
+    ->update( { plugin_value => '{"libraries":{"Old":{"libris_key":"plainkey"}}}' } );
+is( plugin()->get_config->{libraries}{Old}{libris_key}, 'plainkey', 'A plain key is still read' );
+$p = configure();
+like( $p->{messages}[0], qr/API keys have been encrypted/, 'Opening the page encrypts it' );
+$raw = $schema->resultset('PluginData')->search( { plugin_class => ref plugin(), plugin_key => 'config' } )->first->plugin_value;
+unlike( $raw, qr/plainkey/, '... and the plain text is gone' );
+is( plugin()->get_config->{libraries}{Old}{libris_key}, 'plainkey', '... while it still reads back' );
+
 # --- Bad input is not saved
 my $before = plugin()->get_config;
-$p = configure( op => 'cud-save', lib_sigil => ['Tst'], lib_key => [''] );
-like( $p->{errors}[0], qr/needs both a sigil and a Libris API key/, 'A library without a key is an error' );
+$p = configure( op => 'cud-save', lib_sigil => ['NoKey'], lib_key => [''] );
+like( $p->{errors}[0], qr/needs both a sigil and a Libris API key/, 'A new library without a key is an error' );
 is_deeply( plugin()->get_config, $before, '... and nothing is saved' );
 $p = configure( op => 'cud-save', lib_sigil => ['Tst'], lib_key => ['k'], advanced => '{not json' );
 like( $p->{errors}[0], qr/not valid JSON/, 'Broken JSON is an error' );

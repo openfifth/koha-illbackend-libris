@@ -67,7 +67,8 @@ our @ADVANCED_KEYS = qw( subfields_for_942 reminders );
 
 our $metadata = {
     # NOTE: 'name' must match the backend name stored in illrequests.backend
-    # ('Libris'), as Koha::ILL::Request looks the backend plugin up by it.
+    # ('Libris'), as Koha::ILL::Request looks the backend plugin up by it, so it can not be
+    # renamed without also changing every saved request. The description says what it is.
     name            => 'Libris',
     author          => 'Open Fifth',
     date_authored   => '2017-01-01',
@@ -77,7 +78,7 @@ our $metadata = {
     version         => $VERSION,
     # Koha's plugin management screen only renders some fields, not 'license', so the licence is
     # also stated in the description.
-    description     => 'Koha ILL backend for Libris ILL (used in Sweden). Licensed under GPL-3.0-or-later.',
+    description     => 'ILL backend for Koha\'s interlibrary loans module: borrowing and lending through Libris ILL (Libris fjärrlån, used in Sweden). Not for the other Libris services. Licensed under GPL-3.0-or-later.',
     license         => 'GPL-3.0-or-later',
     license_url     => 'https://www.gnu.org/licenses/gpl-3.0.html',
 };
@@ -214,7 +215,7 @@ sub configure {
     my ( @messages, @errors );
 
     if ( $op eq 'cud-save' ) {
-        my $config = $self->_config_from_cgi($cgi);
+        my $config = $self->_config_from_cgi( $cgi, $self->get_config );
         if ( my $err = $config->{_error} ) {
             push @errors, $err;
         } else {
@@ -231,13 +232,21 @@ sub configure {
         push @messages, 'Imported and saved the settings from the bm_librisill plugin. Review the values below.' if $config;
     }
 
+    # Keys saved before they were encrypted are encrypted now
+    if ( $self->_stored_keys_plain ) {
+        if ( eval { $self->save_config( $self->get_config ); 1 } ) {
+            push @messages, 'The saved Libris API keys have been encrypted.';
+        } else {
+            push @errors, 'The saved Libris API keys could not be encrypted: ' . clean_error($@);
+        }
+    }
+
     my $config = $self->get_config;
 
     my $template = $self->get_template( { file => 'configure.tt' } );
     my @fields   = map { +{ %$_, value => $self->_field_value( $_, $config ) } } @{ $self->config_fields };
-    my @libs     = map { +{ sigil => $_, libris_key => $config->{libraries}{$_}{libris_key} } }
-        sort keys %{ $config->{libraries} || {} };
-    push @libs, { sigil => '', libris_key => '' } for 1 .. 2;
+    # The keys are never sent to the browser
+    my @libs = map { +{ sigil => $_ } } sort keys %{ $config->{libraries} || {} };
 
     $template->param(
         fields      => \@fields,
@@ -396,7 +405,8 @@ sub _field_value {
 # Build a config hash from the submitted form. Empty values are left out, so
 # that "not set" and "set" can be told apart by the code (it uses `defined`).
 sub _config_from_cgi {
-    my ( $self, $cgi ) = @_;
+    my ( $self, $cgi, $existing ) = @_;
+    $existing ||= {};
     my $config = {};
 
     foreach my $f ( @{ $self->config_fields } ) {
@@ -420,6 +430,8 @@ sub _config_from_cgi {
         $sigil =~ s/^\s+|\s+$//g;
         $key   =~ s/^\s+|\s+$//g;
         next if $sigil eq '' && $key eq '';
+        # The saved keys are never shown, so an empty key for a saved sigil means "keep it"
+        $key = $existing->{libraries}{$sigil}{libris_key} // '' if $key eq '' && $sigil ne '';
         return { _error => 'Every library needs both a sigil and a Libris API key' } if $sigil eq '' || $key eq '';
         $config->{libraries}{$sigil} = { libris_key => $key };
     }
@@ -480,13 +492,24 @@ sub encode_json_pretty { return JSON->new->canonical->pretty->encode( $_[0] ) }
   my $config = $plugin->get_config;
 
 The configuration saved on the configuration page, as a hashref (empty if
-nothing has been saved).
+nothing has been saved). The API keys are stored encrypted (see
+C<save_config>) and returned decrypted here, so the result must never be shown
+or logged.
 
 =head3 save_config
 
 =cut
 
 sub get_config {
+    my ($self) = @_;
+    my $config = $self->_raw_config;
+    foreach my $lib ( values %{ $config->{libraries} || {} } ) {
+        $lib->{libris_key} = _decrypt_secret( $lib->{libris_key} ) if defined $lib->{libris_key};
+    }
+    return $config;
+}
+
+sub _raw_config {
     my ($self) = @_;
     my $json = $self->retrieve_data('config');
     return {} unless $json;
@@ -495,10 +518,43 @@ sub get_config {
     return $config;
 }
 
+# True if a saved API key is not encrypted yet (saved by an earlier version)
+sub _stored_keys_plain {
+    my ($self) = @_;
+    my $config = eval { $self->_raw_config } or return 0;
+    return scalar grep { defined $_->{libris_key} && $_->{libris_key} !~ /^enc1:/ } values %{ $config->{libraries} || {} };
+}
+
 sub save_config {
     my ( $self, $config ) = @_;
-    $self->store_data( { config => JSON->new->canonical->encode($config) } );
+    my $copy = { %$config, libraries => { map { $_ => { %{ $config->{libraries}{$_} } } } keys %{ $config->{libraries} || {} } } };
+    foreach my $lib ( values %{ $copy->{libraries} } ) {
+        $lib->{libris_key} = _encrypt_secret( $lib->{libris_key} ) if defined $lib->{libris_key};
+    }
+    $self->store_data( { config => JSON->new->canonical->encode($copy) } );
     return $config;
+}
+
+# The API keys are stored encrypted with the Koha encryption_key (koha-conf.xml), marked with
+# "enc1:". An unmarked value was saved by an earlier version and is read as it is.
+sub _encrypt_secret {
+    my ($value) = @_;
+    return $value if $value =~ /^enc1:/;
+    my $hex = eval { require Koha::Encryption; Koha::Encryption->new->encrypt_hex($value) };
+    die "The Libris API keys can not be stored: they are encrypted with the encryption_key of koha-conf.xml, and it is not set. "
+        . "Set it (see the Koha documentation) and try again.\n"
+        unless defined $hex;
+    return "enc1:$hex";
+}
+
+sub _decrypt_secret {
+    my ($value) = @_;
+    return $value unless $value =~ s/^enc1://;
+    my $plain = eval { require Koha::Encryption; Koha::Encryption->new->decrypt_hex($value) };
+    die "A saved Libris API key can not be decrypted. Is the encryption_key in koha-conf.xml the same as when it was saved? "
+        . "Enter the keys again on the configuration page.\n"
+        unless defined $plain;
+    return $plain;
 }
 
 =head3 import_legacy_config

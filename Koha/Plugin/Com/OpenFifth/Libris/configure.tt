@@ -36,20 +36,48 @@
         <fieldset class="rows">
             <legend>Libraries</legend>
             <p>
-                One row for each Libris sigil (case sensitive), with the API key
-                from Libris. Leave a row empty to remove it. Save to get more empty rows.
+                One row for each Libris sigil (case sensitive), with the API key from Libris.
+                Saved keys are stored encrypted and are never shown again: leave the key empty to
+                keep the saved one, or type a new key to replace it.
             </p>
-            <table class="table table-condensed" style="width: auto;">
-                <thead><tr><th>Sigil</th><th>Libris API key</th></tr></thead>
+            <table class="table table-condensed" style="width: auto;" id="libris_libraries">
+                <thead><tr><th>Sigil</th><th>Libris API key</th><th></th></tr></thead>
                 <tbody>
                 [% FOREACH l IN libraries %]
                     <tr>
-                        <td><input type="text" name="lib_sigil" value="[% l.sigil | html %]" size="10" /></td>
-                        <td><input type="text" name="lib_key" value="[% l.libris_key | html %]" size="50" autocomplete="off" /></td>
+                        <td><input type="text" name="lib_sigil" value="[% l.sigil | html %]" size="10" readonly="readonly" /></td>
+                        <td><input type="password" name="lib_key" value="" size="50" autocomplete="new-password" placeholder="Saved: leave empty to keep" /></td>
+                        <td><button type="button" class="btn btn-default btn-sm libris_remove_lib"><i class="fa fa-trash"></i> Remove</button></td>
                     </tr>
                 [% END %]
                 </tbody>
             </table>
+            <p><button type="button" class="btn btn-default btn-sm" id="libris_add_lib"><i class="fa fa-plus"></i> Add library</button></p>
+            <template id="libris_lib_row">
+                <tr>
+                    <td><input type="text" name="lib_sigil" value="" size="10" /></td>
+                    <td><input type="password" name="lib_key" value="" size="50" autocomplete="new-password" /></td>
+                    <td><button type="button" class="btn btn-default btn-sm libris_remove_lib"><i class="fa fa-trash"></i> Remove</button></td>
+                </tr>
+            </template>
+            <script>
+                document.addEventListener('DOMContentLoaded', function () {
+                    var body = document.querySelector('#libris_libraries tbody');
+                    var add = function () {
+                        body.appendChild(document.getElementById('libris_lib_row').content.cloneNode(true));
+                    };
+                    if (!body.children.length) add();
+                    document.getElementById('libris_add_lib').addEventListener('click', add);
+                    body.addEventListener('click', function (e) {
+                        var button = e.target.closest('.libris_remove_lib');
+                        if (!button) return;
+                        // An empty row is not saved, so the library is removed when the form is saved
+                        var row = button.closest('tr');
+                        row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+                        row.style.display = 'none';
+                    });
+                });
+            </script>
         </fieldset>
 
         <fieldset class="rows">

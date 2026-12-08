@@ -12,7 +12,7 @@ configuration form into the stored config hash.
 use Modern::Perl;
 use utf8;
 use CGI;
-use Test::More tests => 20;
+use Test::More tests => 24;
 use lib ".";
 
 BEGIN { use_ok('Koha::Plugin::Com::OpenFifth::Libris'); }
@@ -62,6 +62,25 @@ $badrem->param( lib_sigil => 'Abc' );
 $badrem->param( lib_key   => 'k' );
 $badrem->param( advanced  => '{"reminders":{"Lan":[]}}' );
 like( $class->_config_from_cgi($badrem)->{_error}, qr/unknown type/, 'Saving the page with bad reminders is an error' );
+
+# Saved keys are kept when the key is left empty, and are needed for a new sigil
+my $keep = CGI->new;
+$keep->param( lib_sigil => 'Abc', 'New' );
+$keep->param( lib_key   => '',    'newkey' );
+my $kept = $class->_config_from_cgi( $keep, { libraries => { Abc => { libris_key => 'saved' } } } );
+is_deeply( $kept->{libraries}, { Abc => { libris_key => 'saved' }, New => { libris_key => 'newkey' } }, 'An empty key keeps the saved one' );
+my $nokey = CGI->new;
+$nokey->param( lib_sigil => 'Other' );
+$nokey->param( lib_key   => '' );
+like( $class->_config_from_cgi( $nokey, { libraries => { Abc => { libris_key => 'saved' } } } )->{_error}, qr/sigil and a Libris API key/, 'A sigil that is not saved needs a key' );
+my $gone = CGI->new;
+$gone->param( lib_sigil => 'New' );
+$gone->param( lib_key   => 'k' );
+is_deeply( [ keys %{ $class->_config_from_cgi( $gone, { libraries => { Abc => { libris_key => 'saved' } } } )->{libraries} } ], ['New'], 'A saved library that is not on the form is removed' );
+my $replace = CGI->new;
+$replace->param( lib_sigil => 'Abc' );
+$replace->param( lib_key   => 'typed' );
+is( $class->_config_from_cgi( $replace, { libraries => { Abc => { libris_key => 'saved' } } } )->{libraries}{Abc}{libris_key}, 'typed', 'A typed key replaces it' );
 
 my $bad = CGI->new;
 $bad->param( lib_sigil => 'Abc' );

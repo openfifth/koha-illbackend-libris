@@ -56,7 +56,12 @@ F<docs/migration.pod> for the buttons that import the old settings.
 =item * B<Libraries> - one row for each library that uses Libris: the B<sigil>
 (the identifier of the library in Libris, case sensitive: "Abc" is not "abc")
 and the B<Libris API key>, which Swedish libraries can look up when logged into
-Libris. At least one row is required.
+Libris. At least one row is required. Use "Add library" for more rows and "Remove"
+to drop one. The keys are stored B<encrypted> with the C<encryption_key> of
+koha-conf.xml, which must be set, and are never shown again: leave the key empty
+to keep the saved one, or type a new key to replace it. If you change the
+C<encryption_key> you must enter the keys again. Keys saved by an earlier version
+of the plugin are encrypted the first time the configuration page is opened.
 
 =back
 
