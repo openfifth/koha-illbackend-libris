@@ -23,6 +23,10 @@ use base 'Koha::ILL::Supply::Driver';
 
 use Koha::Plugin::Com::OpenFifth::Libris::Supply::Store;
 use Koha::Plugin::Com::OpenFifth::Libris::Supply::Client;
+use Koha::ILL::Supply::Event;
+use Koha::ILL::Supply::Partner;
+use Koha::ILL::Supply::Partners;
+use Koha::ILL::Supply::Requests;
 
 my %STATUS_MAP = (
     UTEL   => 'requested',
@@ -184,6 +188,184 @@ sub client {
     my ($self) = @_;
     return $self->{client} //=
         Koha::Plugin::Com::OpenFifth::Libris::Supply::Client->new( { config => $self->config } );
+}
+
+=head2 partner_for
+
+  my $partner = $driver->partner_for( { sigil => 'Tst', library_code => 'Zzz', patron => $patron_or_undef } );
+
+The L<Koha::ILL::Supply::Partner> of driver C<Libris> whose C<external_id> is the
+Libris code of the lending library, created when it is missing. A new partner takes
+its patron from C<patron> when given, otherwise from
+C<upsert_receiving_library> (a lookup at Libris as C<sigil>, with the key of that
+sigil from the configuration), and is named after the surname of that patron. Dies,
+creating nothing, when the library cannot be resolved.
+
+=cut
+
+sub partner_for {
+    my ( $self, $args ) = @_;
+    my ( $sigil, $code, $patron, $lf ) = @$args{qw( sigil library_code patron lf_number )};
+    die "partner_for needs a sigil and a library_code\n" unless length( $sigil // '' ) && length( $code // '' );
+    my $who = "Libris $sigil" . ( length( $lf // '' ) ? "/$lf" : '' );
+
+    my $partner = $self->_find_partner($code);
+    return $partner if $partner;
+
+    unless ($patron) {
+        require Koha::Plugin::Com::OpenFifth::Libris;
+        my $config = $self->config;
+        my $key    = ( $config->{libraries} || {} )->{$sigil}{libris_key};
+        $patron = eval {
+            Koha::Plugin::Com::OpenFifth::Libris::upsert_receiving_library(
+                { %$config, libris_sigil => $sigil, libris_key => $key }, $code );
+        };
+        die "$who: library $code could not be resolved: " . $self->clean_error($@) . "\n" if $@;
+    }
+    die "$who: library $code could not be resolved\n" unless $patron;
+
+    my $name = substr( $patron->surname // $code, 0, 80 );
+    $partner = eval {
+        Koha::ILL::Supply::Partner->new(
+            { driver => 'Libris', external_id => $code, borrowernumber => $patron->borrowernumber, name => $name } )->store;
+    };
+    my $error = $@;
+
+    # lost a race on the unique key: the winner's partner is ours too. Anything else is the cause.
+    return $partner // $self->_find_partner($code) // die "$who: partner $code could not be created: " . $self->clean_error($error) . "\n";
+}
+
+sub _find_partner {
+    my ( $self, $code ) = @_;
+    return Koha::ILL::Supply::Partners->search( { driver => 'Libris', external_id => $code } )->next;
+}
+
+=head2 clean_error
+
+  my $text = $driver->clean_error($@);
+
+An exception as one line of text without any API key of the configuration, safe to log or
+to put in a message.
+
+=cut
+
+sub clean_error {
+    my ( $self, $error ) = @_;
+    require Koha::Plugin::Com::OpenFifth::Libris;
+    my $text = Koha::Plugin::Com::OpenFifth::Libris::clean_error( $error // '' );
+    $text =~ s/\s+/ /g;
+    my @keys = grep { length } map { $_->{libris_key} // '' } values %{ $self->config->{libraries} || {} };
+    for my $key ( sort { length $b <=> length $a } @keys ) { $text =~ s/\Q$key\E/***/g }
+    return $text;
+}
+
+=head2 events_for_request
+
+  my $events = $driver->events_for_request(
+      { sigil => 'Tst', data => \%libris_request, partner => $partner_or_undef,
+        biblio_id => $id_or_undef, legacy_illrequest_id => $id_or_undef } );
+
+The L<Koha::ILL::Supply::Event>s (an arrayref, possibly empty) that bring the Koha
+request in line with a Libris request, to be handed to
+C<< Koha::ILL::Supply->process_event >>. Every event carries this driver and a stored
+partner.
+
+The plugin keeps its own copy of the Libris request (L</store>) and that is updated
+first. What to emit is decided by comparing Libris with the Koha request, not with the
+copy, so an event that was lost (or never processed) is emitted again by the next call
+and a request that is up to date emits nothing:
+
+=over 4
+
+=item * no request yet: C<received> (C<driver_status> C<UTEL> or C<REM>, whichever Libris
+reports, otherwise C<UTEL>) and, when Libris reports something else, a C<status_changed>
+after it;
+
+=item * a request: a C<status_changed> when the native status differs, when Libris has
+cancelled (C<AVBEST>) and the request has no pending cancel, or when Libris withdrew or
+completed a cancel (C<EJAVB>, C<MAK>) and the request still has a pending action.
+C<AVBEST> sets C<pending_action> to C<cancel>; C<EJAVB> and C<MAK> clear it.
+
+=back
+
+C<biblio_id> is the record of the request; without it a C<bib_id> that is not a
+C<BIB> placeholder is looked up. Returns C<[]>, writing nothing, for a request the plugin
+has anonymised. Dies on a request that cannot be used (an unknown status, no
+C<lf_number>, no lending library, a library that cannot be resolved); the message
+names the request by sigil and C<lf_number> only. The caller isolates such failures.
+
+=cut
+
+sub events_for_request {
+    my ( $self, $args ) = @_;
+    my ( $sigil, $data ) = @$args{qw( sigil data )};
+    require Koha::Plugin::Com::OpenFifth::Libris;
+
+    my $lf = $data->{lf_number};
+    die "Libris request without sigil or lf_number\n" unless length( $sigil // '' ) && length( $lf // '' );
+    my $who = "Libris $sigil/$lf";
+
+    my $code = Koha::Plugin::Com::OpenFifth::Libris::translate_status( $data->{status} );
+    die "$who: unknown status\n" unless defined $code;
+
+    my $library_code = ( $data->{receiving_library} || {} )->{library_code};
+    die "$who: no receiving library\n" unless $args->{partner} || length( $library_code // '' );
+
+    my $store = $self->store;
+    my $row   = $store->find( { sigil => $sigil, lf_number => "$lf" } );
+    return [] if $row && $row->{anonymised_on};
+
+    # everything that can die without leaving anything behind comes before the partner is created
+    my $partner = $args->{partner} || ( length( $library_code // '' ) ? $self->_find_partner($library_code) : undef );
+    my $request = $partner
+        ? Koha::ILL::Supply::Requests->search( { driver => 'Libris', ill_supply_partner_id => $partner->id, external_id => "$lf" } )->next
+        : undef;
+
+    my $biblio_id = $args->{biblio_id};
+    my $bib_id    = $data->{bib_id};
+    if ( !$request && !defined $biblio_id && length( $bib_id // '' ) && $bib_id !~ /^BIB/i ) {
+        $biblio_id = Koha::Plugin::Com::OpenFifth::Libris::recordid2biblionumber( $bib_id, $self->config );
+    }
+
+    $partner ||= $self->partner_for( { sigil => $sigil, library_code => $library_code, patron => undef, lf_number => $lf } );
+    $row = $store->upsert(
+        { sigil => $sigil, lf_number => "$lf", data => $data, legacy_illrequest_id => $args->{legacy_illrequest_id} } );
+    $store->link( $row->{id}, $request->id ) if $request && !$row->{ill_supply_request_id};
+
+    my %event = ( partner => $partner, driver => $self );
+    my @events;
+
+    unless ($request) {
+        push @events, Koha::ILL::Supply::Event->new(
+            {
+                %event,
+                type    => 'received',
+                payload => {
+                    external_id        => "$lf",
+                    supplier_reference => $data->{request_id},
+                    service_type       => ( ( $data->{media_type} // '' ) eq 'Kopia' ? 'Copy' : 'Loan' ),
+                    driver_status      => ( $code eq 'UTEL' || $code eq 'REM' ) ? $code : 'UTEL',
+                    biblio_id          => $biblio_id,
+                },
+            }
+        );
+        return \@events if $code eq 'UTEL' || $code eq 'REM';
+    }
+    else {
+        my $pending = $request->pending_action;
+        my $changed =
+               ( $request->driver_status // '' ) ne $code
+            || ( $code eq 'AVBEST'                   && ( $pending // '' ) ne 'cancel' )
+            || ( ( $code eq 'EJAVB' || $code eq 'MAK' ) && defined $pending );
+        return [] unless $changed;
+    }
+
+    my %payload = ( external_id => "$lf", driver_status => $code );
+    $payload{pending_action} = 'cancel' if $code eq 'AVBEST';
+    $payload{pending_action} = undef    if $code eq 'EJAVB' || $code eq 'MAK';
+    push @events, Koha::ILL::Supply::Event->new( { %event, type => 'status_changed', payload => \%payload } );
+
+    return \@events;
 }
 
 =head2 request_metadata

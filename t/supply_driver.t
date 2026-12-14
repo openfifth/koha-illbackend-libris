@@ -68,9 +68,10 @@ my @raw = do {
     my $src = do { local $/; <$fh> };
     close $fh;
     my ($body) = $src =~ /^sub translate_status \{(.*?)^\}/ms;
-    $body =~ /^\s*'([^']+)'\s*=>\s*'[A-Z]+'/mg;
+    $body =~ /^\s*'([^']+)'\s*=>\s*'\w+'/mg;
 };
-cmp_ok( scalar @raw, '>=', 11, 'found the raw statuses of translate_status' );
+# the floor follows the map: every key but AVSL (ours) is read from translate_status
+cmp_ok( scalar @raw, '>=', scalar( keys %$map ) - 1, 'found the raw statuses of translate_status' );
 my @unmapped = grep { !defined || !exists $map->{$_} } map { Koha::Plugin::Com::OpenFifth::Libris::translate_status($_) } @raw;
 is_deeply( \@unmapped, [], 'every code translate_status returns is a status_map key' );
 my %returned = map { Koha::Plugin::Com::OpenFifth::Libris::translate_status($_) => 1 } @raw;
