@@ -27,6 +27,8 @@ use Koha::ILL::Supply::Event;
 use Koha::ILL::Supply::Partner;
 use Koha::ILL::Supply::Partners;
 use Koha::ILL::Supply::Requests;
+use Koha::Logger;
+use Try::Tiny;
 
 my %STATUS_MAP = (
     UTEL   => 'requested',
@@ -254,7 +256,8 @@ sub clean_error {
     require Koha::Plugin::Com::OpenFifth::Libris;
     my $text = Koha::Plugin::Com::OpenFifth::Libris::clean_error( $error // '' );
     $text =~ s/\s+/ /g;
-    my @keys = grep { length } map { $_->{libris_key} // '' } values %{ $self->config->{libraries} || {} };
+    my $config = $self->config;
+    my @keys   = grep { length } ( $config->{libris_key} // '', map { $_->{libris_key} // '' } values %{ $config->{libraries} || {} } );
     for my $key ( sort { length $b <=> length $a } @keys ) { $text =~ s/\Q$key\E/***/g }
     return $text;
 }
@@ -364,6 +367,91 @@ sub events_for_request {
     $payload{pending_action} = 'cancel' if $code eq 'AVBEST';
     $payload{pending_action} = undef    if $code eq 'EJAVB' || $code eq 'MAK';
     push @events, Koha::ILL::Supply::Event->new( { %event, type => 'status_changed', payload => \%payload } );
+
+    return \@events;
+}
+
+=head2 poll_modes
+
+  my $modes = $driver->poll_modes;    # [ 'recent', 'incoming', ... ]
+
+The Libris modes a poll reads, as an arrayref: the C<cron_modes> of the configuration
+without C<outgoing> (that one belongs to the nightly import). When nothing is left,
+which is the default, all of C<recent incoming may_reserve notfullfilled delivered>.
+
+=cut
+
+sub poll_modes {
+    my ($self) = @_;
+    my @modes = grep { $_ ne 'outgoing' } @{ $self->config->{cron_modes} || [] };
+    return [@modes] if @modes;
+    return [qw( recent incoming may_reserve notfullfilled delivered )];
+}
+
+=head2 poll
+
+  my $events = $driver->poll( { partner => undef } );
+
+Reads every mode of L</poll_modes> for every sigil of the configuration (sorted) and
+returns the L<Koha::ILL::Supply::Event>s of L</events_for_request> as an arrayref. Called
+once for the whole driver and outside any transaction (C<poll_scope> is C<driver>), so
+it decides what to emit by comparing Libris with the Koha requests: an event whose
+processing failed is emitted again by the next poll, and nothing is emitted for a
+request that is up to date.
+
+A request that several modes of one sigil list is handled once, using the entry with
+the greater C<last_modified> (the first one on a tie). Each mode read of a sigil, and each request, is isolated: a failure is logged with
+the sigil and mode, or the C<lf_number> and the cleaned error (never the API key, never request or
+end-user data) and skipped. Dies only when there is no configuration at all. Never
+changes anything at Libris.
+
+=cut
+
+sub poll {
+    my ( $self, $args ) = @_;
+
+    my $config = $self->config;
+    my @sigils = sort keys %{ ( ref $config eq 'HASH' ? $config->{libraries} : undef ) || {} };
+    die "Libris is not configured: no library (sigil) with an API key\n" unless @sigils;
+
+    my $logger = Koha::Logger->get;
+    my $modes  = $self->poll_modes;
+    my @events;
+
+    foreach my $sigil (@sigils) {
+        my ( %best, @order );
+        foreach my $mode (@$modes) {
+            try {
+                my $answer = $self->client->requests( $sigil, $mode );
+                die "unexpected answer\n" unless ref $answer eq 'HASH';
+                foreach my $data ( @{ $answer->{ill_requests} || [] } ) {
+                    my $lf = ref $data eq 'HASH' ? $data->{lf_number} : undef;
+                    $lf = "$lf" if defined $lf;
+                    my $key = $lf // '';
+                    if ( !exists $best{$key} ) {
+                        push @order, $key;
+                        $best{$key} = $data;
+                    }
+
+                    # the same request in two modes: the newer snapshot wins, a tie keeps the first
+                    elsif ( defined $lf && ( $data->{last_modified} // '' ) gt ( $best{$key}{last_modified} // '' ) ) {
+                        $best{$key} = $data;
+                    }
+                }
+            } catch {
+                $logger->error( "Libris poll: $sigil/$mode failed: " . $self->clean_error($_) );
+            };
+        }
+
+        foreach my $key (@order) {
+            my $data = $best{$key};
+            try {
+                push @events, @{ $self->events_for_request( { sigil => $sigil, data => $data } ) };
+            } catch {
+                $logger->error( "Libris poll: $sigil/" . ( length $key ? $key : '?' ) . ' skipped: ' . $self->clean_error($_) );
+            };
+        }
+    }
 
     return \@events;
 }
