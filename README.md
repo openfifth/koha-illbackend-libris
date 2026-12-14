@@ -2,7 +2,9 @@
 
 A Koha ILL backend for [Libris ILL](https://iller.libris.kb.se/librisfjarrlan/api/doc), the interlibrary loan system used by Swedish libraries, installed as a Koha plugin.
 
-**Requires Koha 25.11 or newer.** The older backend (Koha 22.11 to 24.11), which is copied into the Koha tree and configured through a YAML file, is on the `master` branch.
+**Requires Koha 25.11 or newer, and Koha 27.05 or newer to handle the requests other libraries make to you.** The older backend (Koha 22.11 to 24.11), which is copied into the Koha tree and configured through a YAML file, is on the `master` branch.
+
+The plugin has two parts. The ILL backend handles the requests your library places in Libris (borrowing). The supply driver handles the requests other libraries make to you (lending): they are supply requests in Koha's ILL supply framework (Koha 27.05 or later), fetched by `misc/cronjobs/ill_supply_poll.pl --driver Libris --confirm` and answered under Supply requests. See `supply.pod`, and `migration.pod` for moving from 1.x.
 
 ## Install
 
@@ -22,6 +24,7 @@ The documentation is installed with the plugin and can be read in the staff clie
 | [`cron.pod`](Koha/Plugin/Com/OpenFifth/Libris/docs/cron.pod) | Running the import, refresh, circulation sync and reminders |
 | [`migration.pod`](Koha/Plugin/Com/OpenFifth/Libris/docs/migration.pod) | Moving from the old backend, or from the `bm_librisill` plugin |
 | [`flow.pod`](Koha/Plugin/Com/OpenFifth/Libris/docs/flow.pod) | The Libris workflow and how it maps to statuses |
+| [`supply.pod`](Koha/Plugin/Com/OpenFifth/Libris/docs/supply.pod) | Requests to us as supply requests: statuses, actions, closing |
 | [`reports.pod`](Koha/Plugin/Com/OpenFifth/Libris/docs/reports.pod) | Reports to save in the Reports module |
 
 The official documentation of the Libris ILL API: <https://iller.libris.kb.se/librisfjarrlan/api/doc>

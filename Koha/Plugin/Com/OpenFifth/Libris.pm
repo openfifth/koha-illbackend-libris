@@ -374,6 +374,7 @@ our @DOC_PAGES = (
     [ cron       => 'Cronjobs',      'cron.pod',       'Running the import, refresh, circulation sync and reminders.' ],
     [ migration  => 'Migration',     'migration.pod',  'Moving from the old backend or from bm_librisill.' ],
     [ flow       => 'Workflow',      'flow.pod',       'The Libris ILL workflow and how it maps to statuses.' ],
+    [ supply     => 'Supply requests', 'supply.pod',   'Requests to us as supply requests: statuses, actions, closing and what is not done.' ],
     [ reports    => 'Reports',       'reports.pod',    'Reports to save in the Reports module.' ],
 );
 
@@ -484,7 +485,7 @@ sub config_fields {
         { name => 'recordid_limit',        type => 'int', default => 100,      label => 'Record ID limit',             help => 'Die if more than this many copies of a record already exist (default 100).' },
         { name => 'date_due_period',       type => 'choice',   label => 'Due date source',             help => 'Which Libris loan period becomes the due date.', options => [ 'due_date_guar', 'due_date_max' ] },
         { name => 'disable_cron_hook',     type => 'bool', default => 0,     section => 'cron', label => 'Disable the plugin cron hook', help => 'Yes if you run the processors from your own crontab lines (process_ill_backend_wide_processors.pl), so plugins_nightly.pl does not run them a second time. Default: No (the hook runs).' },
-        { name => 'cron_modes',            type => 'list', default => ['outgoing'],     section => 'cron', label => 'Modes fetched by the cron hook', help => 'Libris modes fetched for requests to us by the supply poll (recent, incoming, may_reserve, notfullfilled, delivered; default all), plus outgoing for the nightly import of our own requests.' },
+        { name => 'cron_modes',            type => 'list', default => ['outgoing'],     section => 'cron', label => 'Modes fetched by the cron hook', help => 'outgoing is the nightly import of our own requests. The supply poll reads the other modes (recent, incoming, may_reserve, notfullfilled, delivered) for requests to us: those named here, or all five when none is.' },
         { name => 'libris_api_url',        type => 'text',     label => 'Libris API URL (optional)',   help => 'Override the Libris ILL API base URL, e.g. for testing.' },
     ];
 }
