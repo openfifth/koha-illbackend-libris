@@ -181,6 +181,9 @@ The row linked to the Koha::ILL::Supply::Request, or else the lowest-id unlinked
 whose lf_number is the request's C<external_id>, which is then linked to it. Undef
 when there is none.
 
+In the rare case that one request has two linked rows (the same C<lf_number> listed
+under two sigils) the result is deterministic: the linked row with the lowest id.
+
 =cut
 
 sub find_for_request {
@@ -188,7 +191,7 @@ sub find_for_request {
     my $dbh   = C4::Context->dbh;
     my $table = $self->_table;
 
-    my $row = $dbh->selectrow_hashref( "SELECT * FROM `$table` WHERE ill_supply_request_id = ?", undef, $request->id );
+    my $row = $dbh->selectrow_hashref( "SELECT * FROM `$table` WHERE ill_supply_request_id = ? ORDER BY id LIMIT 1", undef, $request->id );
     unless ($row) {
         $row = $dbh->selectrow_hashref(
             "SELECT * FROM `$table` WHERE ill_supply_request_id IS NULL AND lf_number = ? ORDER BY id LIMIT 1",
