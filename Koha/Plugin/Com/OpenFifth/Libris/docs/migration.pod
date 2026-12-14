@@ -29,7 +29,30 @@ and keeps the counts and the time, shown on the plugin's configuration page. If
 anything was skipped or failed the line says so and points to the tool below; the
 upgrade itself still succeeds. A request is skipped, for example, when it has no
 order number, its sigil is not configured, or it is closed and B<AnonymousPatron> is
-not set. Set that preference before upgrading.
+not set. Set that preference before upgrading. The migration runs once, also when
+several Koha processes start on the new version at the same time: one of them
+migrates and writes the summary line.
+
+=item * B<Skipped requests need you.> A request that was skipped stays an open ILL
+request (C<OUT_...>) and B<keeps the end user's data>. It is not a supply request:
+Läst and Svara on it are refused ("Requests to us are handled under Supply
+requests"), and the only thing left to do with it in the ILL request list is the old
+B<Avsluta>, which closes and anonymises it. If its sigil is configured the supply
+poll may meanwhile create a supply request of its own for the same order, so the
+order can show up in both places. Do one of these for every skipped request:
+
+=over 4
+
+=item * fix what the tool reports as the reason (set B<AnonymousPatron>, add the
+sigil to the configuration, run the supply poll first when it says so) and run
+C<tools/migrate_supply.pl --confirm> again. It only takes up what is still open, and
+a request the poll has created in the meantime is linked to the old one, not made
+twice; or
+
+=item * close the old ILL request with Avsluta, when the request is finished anyway.
+The poll does not bring a request back that was closed there.
+
+=back
 
 =item * B<The tool, a dry run first.> Look at what would happen before upgrading,
 preferably on a copy of the database:
@@ -61,7 +84,17 @@ migration. A site that installs 2.0 as a new plugin but still has open requests 
 
 =item * B<What is not moved.> Only open requests are. Closed history (C<OUT_AVSL>)
 stays as it is in the ILL request list, and so do the ILL comments of every request:
-they are not copied to the supply request.
+they are not copied to the supply request. Libris goes on listing a request for a
+while after it was closed here; the supply poll leaves such an order alone (one line
+in the log at info level, with the sigil and order number) and stores nothing about
+it, so a request closed and anonymised in 1.x does not come back.
+
+=item * B<Uninstalling.> Uninstalling the plugin drops its table, and with it the
+copy of every request to us. A moved request can then no longer be closed: Avsluta
+on the supply request needs that copy, and the old ILL request (C<OUT_MIGRATED>) has
+no Avsluta of its own. The end user's attributes on those old ILL requests would
+stay for good. B<Close the moved requests (Avsluta under Supply requests) before
+uninstalling>, or keep the plugin installed.
 
 =item * B<Rolling back.> Going back to 1.x is only safe before the first supply
 action (Läst, Svara or Avsluta) is taken on a moved request. After that Libris and
