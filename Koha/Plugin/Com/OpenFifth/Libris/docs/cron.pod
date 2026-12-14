@@ -56,9 +56,8 @@ enough, here every three minutes:
  */3 * * * * root /usr/sbin/koha-shell -c "perl /usr/share/koha/bin/cronjobs/plugins_nightly.pl -m name=Libris" <instance>
 
 (The path of C<plugins_nightly.pl> depends on how Koha is installed, it is in
-C<misc/cronjobs> in the source tree.) Each run does, in order: B<Import> for
-every mode listed in the C<cron_modes> setting (default C<outgoing>) for every
-sigil, then B<Refresh>, then B<CircStatus>. A step that fails is logged, and the
+C<misc/cronjobs> in the source tree.) Each run does, in order: B<Import> in mode C<outgoing>
+(if C<cron_modes> contains it, default) for every sigil, then B<Refresh>, then B<CircStatus>. A step that fails is logged, and the
 next one still runs. A new run is skipped if the previous one has not finished.
 The hook prints nothing when all is well, so cron only sends mail when
 something goes wrong. B<Reminders> is not part of it, so add it once a day:

@@ -484,7 +484,7 @@ sub config_fields {
         { name => 'recordid_limit',        type => 'int', default => 100,      label => 'Record ID limit',             help => 'Die if more than this many copies of a record already exist (default 100).' },
         { name => 'date_due_period',       type => 'choice',   label => 'Due date source',             help => 'Which Libris loan period becomes the due date.', options => [ 'due_date_guar', 'due_date_max' ] },
         { name => 'disable_cron_hook',     type => 'bool', default => 0,     section => 'cron', label => 'Disable the plugin cron hook', help => 'Yes if you run the processors from your own crontab lines (process_ill_backend_wide_processors.pl), so plugins_nightly.pl does not run them a second time. Default: No (the hook runs).' },
-        { name => 'cron_modes',            type => 'list', default => ['outgoing'],     section => 'cron', label => 'Modes fetched by the cron hook', help => 'Comma separated Libris modes (recent, incoming, may_reserve, notfullfilled, delivered, outgoing) that the hook imports for every sigil. Default: outgoing.' },
+        { name => 'cron_modes',            type => 'list', default => ['outgoing'],     section => 'cron', label => 'Modes fetched by the cron hook', help => 'Libris modes fetched for requests to us by the supply poll (recent, incoming, may_reserve, notfullfilled, delivered; default all), plus outgoing for the nightly import of our own requests.' },
         { name => 'libris_api_url',        type => 'text',     label => 'Libris API URL (optional)',   help => 'Override the Libris ILL API base URL, e.g. for testing.' },
     ];
 }
@@ -1302,8 +1302,8 @@ sub after_circ_action {
 Hook run by Koha's C<plugins_nightly.pl>. Despite the name it runs as often as
 the crontab says: C<plugins_nightly.pl -m name=Libris> runs only this plugin.
 It runs the processors that keep requests in step with Libris, in this order:
-C<Import> once for every mode in C<cron_modes> (default C<outgoing>) for every
-configured sigil, then C<Refresh>, then C<CircStatus>. A failing step is logged
+C<Import> in mode C<outgoing> (our own requests) for every configured sigil, if
+C<cron_modes> contains it (default), then C<Refresh>, then C<CircStatus>. A failing step is logged
 and does not stop the next. C<Reminders> is left out because it should run once
 a day; run it with C<process_ill_backend_wide_processors.pl --processor Reminders>.
 
@@ -1340,7 +1340,7 @@ sub cronjob_nightly {
         warn "Libris ILL backend: not configured, nothing to do\n";
         return;
     }
-    my @modes = @{ $config->{cron_modes} || ['outgoing'] };
+    my @modes = grep { $_ eq 'outgoing' } @{ $config->{cron_modes} || ['outgoing'] };
 
     my @processors = @{ ( $self->new_ill_backend( {} ) )->{backend_wide_processors} };
     my %processor  = map { $_->{name} => $_ } @processors;
@@ -1584,7 +1584,7 @@ sub status_graph {
             ui_method_name => 'Uteliggande',                   # UI name of method leading
                                                            # to this status
             method         => 'requestitem',                    # method to this status
-            next_actions   => [ 'OUT_LAST', 'OUT_AVSL' ], # buttons to add to all
+            next_actions   => [ 'OUT_AVSL' ], # buttons to add to all
                                                            # requests with this status
             ui_method_icon => 'fa-send-o',                   # UI Style class
         },
@@ -1606,7 +1606,7 @@ sub status_graph {
             name           => 'Utlån Remitterad',
             ui_method_name => 'Remitterad',
             method         => 'requestitem',
-            next_actions   => [ 'OUT_LAST', 'OUT_AVSL' ],
+            next_actions   => [ 'OUT_AVSL' ],
             ui_method_icon => 'fa-send-o',
         },
         OUT_MIGRATED => {
@@ -2721,9 +2721,22 @@ sub count_recordid {
 
 }
 
+# The error answer for an action that is not ours any more: requests to us are supply requests
+sub _supply_refusal {
+    my ($method) = @_;
+    return {
+        error   => 1,
+        status  => '',
+        message => 'Requests to us are handled under Supply requests',
+        method  => $method,
+        stage   => 'error',
+        next    => 'illview',
+    };
+}
+
 =head3 set_status_read
 
-Set the status of a request to "read" ("Läst").
+Set the status of a request to "read" ("Läst"). Refuses requests to us (C<OUT_>): those are supply requests.
 
 =cut
 
@@ -2732,6 +2745,7 @@ sub set_status_read {
     my ( $self, $params ) = @_;
 
     my $request = $params->{request};
+    return _supply_refusal( 'set_status_read' ) if $request->status =~ /^OUT_/;
     my $res = eval { _update_libris( $request, 'read' ) };
     my $error = $@;
     warn "Libris ILL backend: set_status_read failed: $error" if $error;
@@ -2781,6 +2795,7 @@ sub respond {
     # my $status = $request->status;
     # $status =~ m/(.*?_).*/g;
     # my $direction = $1;
+    return _supply_refusal( 'respond' ) if $request->status =~ /^OUT_/;
 
     if ( $stage && $stage eq 'response' ) { 
 

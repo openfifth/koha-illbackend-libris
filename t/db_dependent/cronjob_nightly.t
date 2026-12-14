@@ -58,8 +58,8 @@ is_deeply(
 libris_config( { cron_modes => [ 'outgoing', 'recent' ] } );
 $plugin->cronjob_nightly;
 is_deeply(
-    \@calls, [ 'Import:outgoing', 'Import:recent', 'Refresh:', 'CircStatus:' ],
-    'Import runs once for each mode in cron_modes'
+    \@calls, [ 'Import:outgoing', 'Refresh:', 'CircStatus:' ],
+    'Import runs once, for outgoing only: the other modes belong to the supply poll'
 );
 
 # A failing step is reported and does not stop the next one

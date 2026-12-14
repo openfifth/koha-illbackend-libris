@@ -212,9 +212,10 @@ preselected and the description is empty.
 processors from your own crontab lines, so that C<plugins_nightly.pl> does not
 run them a second time. Default No: the hook runs.
 
-=item * B<Modes fetched by the cron hook> (C<cron_modes>) - comma separated
-Libris modes the hook imports for every sigil (C<recent>, C<incoming>,
-C<may_reserve>, C<notfullfilled>, C<delivered>, C<outgoing>). Default C<outgoing>.
+=item * B<Modes fetched by the cron hook> (C<cron_modes>) - Libris modes fetched
+for requests to us by the supply poll (C<recent>, C<incoming>, C<may_reserve>,
+C<notfullfilled>, C<delivered>; default all), plus C<outgoing> for the nightly import
+of our own requests. Default C<outgoing>.
 
 =back
 
