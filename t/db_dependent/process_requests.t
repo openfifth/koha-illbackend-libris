@@ -156,6 +156,25 @@ request('9007')->status('OUT_AVSL')->store;
 process( $remitted, { mode => 'recent' } );
 is( request('9007')->status, 'OUT_AVSL', 'A closed request to us (OUT_AVSL) is not touched' );
 
+# A request that was migrated to a supply request (OUT_MIGRATED) is never touched by the import
+{
+    my $r = request('9007');
+    $r->status('OUT_MIGRATED')->store;
+    my $snapshot = sub {
+        my $row = request('9007');
+        return {
+            status     => $row->status,
+            borrower   => $row->borrowernumber,
+            biblio     => $row->biblio_id,
+            attributes => { map { $_->type => $_->value } $row->extended_attributes->as_list },
+            comments   => Koha::ILL::Comments->search( { illrequest_id => $row->illrequest_id } )->count,
+        };
+    };
+    my $before = $snapshot->();
+    process( { %$remitted, status => 'Levererad', title => 'Annan titel' }, { mode => 'recent' } );
+    is_deeply( $snapshot->(), $before, 'A migrated request (OUT_MIGRATED) is not touched: status, attributes and comments are unchanged' );
+}
+
 # The same library again: not added twice, and only changed if update_library_data is 1
 $libris->redefine( get_data => sub { return { libraries => [ { name => 'Nytt namn', address1 => 'Gatan 2' } ] } } );
 my $call = sub { Koha::Plugin::Com::OpenFifth::Libris::upsert_receiving_library( $config, $lib_code ) };
