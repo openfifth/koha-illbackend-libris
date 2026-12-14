@@ -26,6 +26,7 @@
     [% FOREACH m IN messages %]<div class="alert alert-success">[% m | html %]</div>[% END %]
     [% FOREACH e IN errors %]<div class="alert alert-danger">[% e | html %]</div>[% END %]
     [% FOREACH w IN warnings %]<div class="alert alert-warning">[% w | html %]</div>[% END %]
+    [% IF supply_migration %]<p class="hint">Last migration to supply requests: [% supply_migration | html %]</p>[% END %]
 
     <style>.libris-changed { background: #fff3cd; border-left: 4px solid #ffc107; padding: 4px 8px; }</style>
     <form method="post" id="libris_config">

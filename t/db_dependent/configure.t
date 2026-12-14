@@ -71,6 +71,12 @@ is( $field{ill_branch}{value}, '', 'A setting without a default is empty' );
 is( $field{disable_cron_hook}{section}, 'cron', 'The cron settings are in their own section' );
 ok( !$p->{cron_hook_disabled}, 'The cron hook is shown as enabled by default' );
 
+# --- The last supply migration is shown
+$plugin->store_data( { last_supply_migration => '2026-12-14 10:00:00: migrated 3, skipped 1, errors 0' } );
+$p = configure();
+is( $p->{supply_migration}, '2026-12-14 10:00:00: migrated 3, skipped 1, errors 0', 'The summary of the last supply migration is given to the page' );
+$plugin->store_data( { last_supply_migration => undef } );
+
 # --- Saving
 my $unknown = $builder->build_object( { class => 'Koha::Patrons' } );
 $p = configure(
@@ -179,6 +185,16 @@ ok(
 
 # --- install, upgrade, uninstall
 my @warnings;
+require Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate;
+my $migrate_mock = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate');
+$migrate_mock->mock( run => sub { return [] } );    # upgrade must not migrate the requests of the database
+
+# CREATE TABLE and DROP TABLE commit implicitly, which would end this test's transaction (leaking
+# what it built) and drop the table of the database the suite runs on: the store is mocked.
+my %ddl;
+my $store_mock = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris::Supply::Store');
+$store_mock->mock( install   => sub { $ddl{install}++;   return 1 } );
+$store_mock->mock( uninstall => sub { $ddl{uninstall}++; return 1 } );
 {
     local $SIG{__WARN__} = sub { push @warnings, @_ };
     ok( $plugin->install, 'install succeeds' );
@@ -187,6 +203,7 @@ my @warnings;
 like( "@warnings", qr/Libris ILL backend: .*bm_librisill/, 'Leftovers are written to the log on install and upgrade' );
 ok( $plugin->retrieve_data('last_upgraded'), 'upgrade records when it ran' );
 ok( $plugin->uninstall,                      'uninstall succeeds' );
+is_deeply( \%ddl, { install => 2, uninstall => 1 }, 'install and upgrade create the supply table, uninstall drops it' );
 
 $schema->storage->txn_rollback;
 done_testing();

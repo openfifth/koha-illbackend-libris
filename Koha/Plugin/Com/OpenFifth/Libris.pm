@@ -180,6 +180,31 @@ sub new {
 
 =head3 upgrade
 
+Does nothing (returns 0, with a warning) on a Koha without the ILL supply drivers.
+Otherwise it creates the supply tables, then moves the open requests to us into the
+supply framework (L<Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate>), and warns
+one summary line without personal data:
+
+  Libris ILL backend: migrated N requests to supply requests, skipped N, errors N
+
+C<migrated> counts the requests that were migrated or linked to an existing supply request
+(C<migrated>, C<linked>, C<linked_closed>); C<skipped> are the ones that need an operator,
+for example while C<AnonymousPatron> is not set; C<errors> failed and were left as they were.
+When something was skipped or failed the line ends with C<; run tools/migrate_supply.pl -v
+for details>. The counts and the time are kept in the plugin data (C<last_supply_migration>,
+shown on the configuration page). It runs on every upgrade and is idempotent. A failing
+migration only warns (a line with "migration") and logs a safe reason (never the text of the
+error); the upgrade still succeeds and F<tools/migrate_supply.pl> can be run again.
+
+The migration is skipped when the environment variable C<LIBRIS_SKIP_UPGRADE_MIGRATION> is
+set: F<tools/migrate_supply.pl> sets it, because Koha runs C<upgrade> from the plugin's
+constructor when a newer version was installed, and the tool must not migrate before the
+operator said C<--confirm>. Upgrading the plugin through the tool therefore does not
+auto-migrate: the operator runs the tool.
+
+C<install> does not migrate. A fresh install on a site that still has requests of the 1.x
+backend needs F<tools/migrate_supply.pl --confirm> once.
+
 =head3 uninstall
 
 =cut
@@ -203,9 +228,46 @@ sub upgrade {
     warn "Libris ILL backend: $_\n" for @{ $self->environment_warnings };
     return 0 unless $self->_supply_framework_available;
     $self->_supply_store->install;
+    $self->_migrate_to_supply unless $ENV{LIBRIS_SKIP_UPGRADE_MIGRATION};
     my $dt = dt_from_string();
     $self->store_data( { last_upgraded => $dt->ymd('-') . ' ' . $dt->hms(':') } );
     return 1;
+}
+
+# Moves the open requests to us into the supply framework (see Supply::Migrate), warns one
+# summary line without personal data and keeps the counts as last_supply_migration. A failure
+# only warns and logs a safe reason: the tool migrate_supply.pl can be run again, and so can the upgrade.
+sub _migrate_to_supply {
+    my ($self) = @_;
+    my $ok = eval {
+        require Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate;
+        my $report = Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate->new( { plugin => $self } )->run( { dry_run => 0 } );
+        my %n;
+        $n{ $_->{result} }++ for @$report;
+        my $migrated = ( $n{migrated} // 0 ) + ( $n{linked} // 0 ) + ( $n{linked_closed} // 0 );
+        my ( $skipped, $errors ) = ( $n{skipped} // 0, $n{error} // 0 );
+        warn sprintf( "Libris ILL backend: migrated %d requests to supply requests, skipped %d, errors %d%s\n",
+            $migrated, $skipped, $errors, $skipped || $errors ? '; run tools/migrate_supply.pl -v for details' : '' );
+        my $dt = dt_from_string();
+        $self->store_data(
+            {
+                last_supply_migration => sprintf( '%s %s: migrated %d, skipped %d, errors %d',
+                    $dt->ymd('-'), $dt->hms(':'), $migrated, $skipped, $errors )
+            }
+        );
+        1;
+    };
+    unless ($ok) {
+        my $error  = $@;
+        my $reason = eval {
+            require Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver;
+            my $driver = Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver->new( { plugin => $self } );
+            Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate::_safe_error( $driver, $error );
+        } // 'error';
+        eval { Koha::Logger->get( { interface => 'intranet' } )->error("Libris migration on upgrade failed: $reason") };
+        warn "Libris ILL backend: the migration to supply requests failed, run tools/migrate_supply.pl -v to retry\n";
+    }
+    return;
 }
 
 sub _supply_store {
@@ -288,6 +350,7 @@ sub configure {
         messages    => \@messages,
         errors      => \@errors,
         warnings    => $self->environment_warnings,
+        supply_migration => scalar $self->retrieve_data('last_supply_migration'),
         itemtypes   => scalar Koha::ItemTypes->search( {}, { order_by => 'itemtype' } ),
         branches    => scalar Koha::Libraries->search( {}, { order_by => 'branchcode' } ),
         categories  => scalar Koha::Patron::Categories->search( {}, { order_by => 'categorycode' } ),
@@ -1545,6 +1608,15 @@ sub status_graph {
             method         => 'requestitem',
             next_actions   => [ 'OUT_LAST', 'OUT_AVSL' ],
             ui_method_icon => 'fa-send-o',
+        },
+        OUT_MIGRATED => {
+            prev_actions   => [ ],
+            id             => 'OUT_MIGRATED',
+            name           => 'Utlån Flyttad till Supply requests',
+            ui_method_name => 0,
+            method         => 0,
+            next_actions   => [ ],
+            ui_method_icon => '',
         },
         OUT_AVSL => {
             prev_actions => [ ],

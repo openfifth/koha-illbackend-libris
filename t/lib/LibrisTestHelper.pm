@@ -32,6 +32,37 @@ use Koha::Plugin::Com::OpenFifth::Libris;
 
 my $builder = t::lib::TestBuilder->new;
 
+# Leak guard: a test must leave the database as it found it. The row counts are taken when
+# the helper is loaded and compared when the test ends; a difference (a test that wrote
+# outside its transaction, for example because DDL committed it) fails the test file.
+my @GUARDED = qw( borrowers illrequests illrequestattributes ill_supply_requests ill_supply_partners );
+my %rows_before = _row_counts();
+
+sub _row_counts {
+    my $dbh = Koha::Database->new->schema->storage->dbh;
+    my %n;
+    foreach my $table ( @GUARDED, eval { plugin()->get_qualified_table_name('libris_requests') } // () ) {
+        local $dbh->{PrintError} = 0;
+        local $dbh->{RaiseError} = 1;
+        my ($count) = eval { $dbh->selectrow_array("SELECT COUNT(*) FROM `$table`") };
+        $n{$table} = $count if defined $count;    # a table this Koha does not have is not guarded
+    }
+    return %n;
+}
+
+END {
+    my $storage = eval { Koha::Database->new->schema->storage };
+    # only when the test rolled back: inside an open transaction the counts mean nothing
+    if ( $storage && !$storage->transaction_depth && !$ENV{LIBRIS_NO_LEAK_GUARD} ) {
+        my %after  = eval { _row_counts() };
+        my @leaked = grep { exists $after{$_} && $after{$_} != $rows_before{$_} } sort keys %rows_before;
+        if (@leaked) {
+            Test::More::diag( "The test left rows behind: " . join( ', ', map { "$_ $rows_before{$_} -> $after{$_}" } @leaked ) );
+            $? ||= 1;
+        }
+    }
+}
+
 =head2 reset_plugin_state
 
 Removes any saved Libris configuration and any bm_librisill settings, so a test

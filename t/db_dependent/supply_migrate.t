@@ -509,5 +509,108 @@ subtest 'a migrated request can be read' => sub {
     is( $request->discard_changes->driver_status, 'LAST', 'LAST' );
 };
 
+subtest 'upgrade runs the migration' => sub {
+    plan tests => 17;
+    my $plugin = plugin();
+    my $before = $plugin->retrieve_data('last_upgraded');
+    # CREATE TABLE commits implicitly: the tables exist already, and the test's rows must stay in the transaction
+    my $sm = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris::Supply::Store');
+    $sm->mock( install => sub { return } );
+    delete local $ENV{LIBRIS_SKIP_UPGRADE_MIGRATION};
+    my $row     = legacy( 'OUT_UTEL', '8401' );
+    my $skipped = legacy( 'OUT_REM', '8402', patron => $anon );    # skipped: anonymised patron
+    my ( $mock, $calls ) = mock_client();
+    my @warnings;
+    {
+        local $SIG{__WARN__} = sub { push @warnings, @_ };
+        is( $plugin->upgrade, 1, 'upgrade returns 1' );
+    }
+    is( Koha::ILL::Requests->find( $row->id )->status, 'OUT_MIGRATED', 'the open request is migrated' );
+    ok( request_of(8401), '... to a supply request' );
+    my @summary = grep { /migrated \d+ requests to supply requests/ } @warnings;
+    is( scalar @summary, 1, 'one summary line' );
+    like( $summary[0], qr/\ALibris ILL backend: migrated [1-9]\d* requests to supply requests, skipped [1-9]\d*, errors 0; run tools\/migrate_supply\.pl -v for details\n\z/, 'in the documented form, with a pointer to the tool when something was skipped' );
+    unlike( $summary[0], qr/Testsson|TESTCARD1|example\.org|8401|8402/, '... without personal data' );
+    like( $plugin->retrieve_data('last_supply_migration'), qr/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d: migrated [1-9]\d*, skipped [1-9]\d*, errors 0\z/, 'a summary is kept in the plugin data' );
+
+    my $payload = $dbh->selectrow_array( "SELECT payload FROM `$table` WHERE lf_number = '8401'" );
+    my $count   = Koha::ILL::Supply::Requests->search( { driver => 'Libris' } )->count;
+    @warnings = ();
+    {
+        local $SIG{__WARN__} = sub { push @warnings, @_ };
+        is( $plugin->upgrade, 1, 'a second upgrade returns 1' );
+    }
+    is( Koha::ILL::Supply::Requests->search( { driver => 'Libris' } )->count, $count, '... and creates nothing' );
+    is( $dbh->selectrow_array( "SELECT payload FROM `$table` WHERE lf_number = '8401'" ), $payload, '... and changes nothing' );
+
+    # with the flag (set by the tool) the upgrade installs but does not migrate
+    {
+        my $called = 0;
+        my $mm = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate');
+        $mm->mock( run => sub { $called++; die "must not run\n" } );
+        $plugin->store_data( { last_supply_migration => 'unchanged' } );
+        local $ENV{LIBRIS_SKIP_UPGRADE_MIGRATION} = 1;
+        @warnings = ();
+        my $result;
+        {
+            local $SIG{__WARN__} = sub { push @warnings, @_ };
+            $result = $plugin->upgrade;
+        }
+        is( $result, 1, 'with the flag the upgrade still returns 1' );
+        is( $called, 0, '... and does not migrate' );
+        unlike( join( '', @warnings ), qr/migration|supply requests/i, '... and warns nothing about a migration' );
+        is( $plugin->retrieve_data('last_supply_migration'), 'unchanged', '... and keeps the last summary' );
+    }
+
+    # a failure only warns, and what is logged is safe
+    my $mm = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate');
+    my $reason = "Testsson TESTCARD1 test\@example.org\n";
+    $mm->mock( run => sub { die $reason } );
+    @warnings = @logged = ();
+    my $result;
+    {
+        local $SIG{__WARN__} = sub { push @warnings, @_ };
+        $result = $plugin->upgrade;
+    }
+    is( $result, 1, 'a failing migration does not fail the upgrade' );
+    like( join( '', @warnings ), qr/migration/i, '... it warns' );
+    my $text = join "\n", map { join ' ', map { $_ // '' } grep { !ref } @$_ } @logged;
+    unlike( $text . join( '', @warnings ), qr/Testsson|TESTCARD1|example\.org/, '... without the text of the error' );
+    $plugin->store_data( { last_upgraded => $before } ) if defined $before;
+};
+
+subtest 'upgrade logs a failure with its safe reason' => sub {
+    plan tests => 2;
+    my $sm = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris::Supply::Store');
+    $sm->mock( install => sub { return } );
+    delete local $ENV{LIBRIS_SKIP_UPGRADE_MIGRATION};
+    my $mm = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate');
+    $mm->mock( run => sub { die "Libris Tst/8402: no receiving library for Testsson\n" } );
+    @logged = ();
+    {
+        local $SIG{__WARN__} = sub { };
+        plugin()->upgrade;
+    }
+    my @errors = grep { $_->[0] eq 'error' } @logged;
+    is( scalar @errors, 1, 'one error is logged' );
+    like( $errors[0][1], qr/\ALibris migration on upgrade failed: Libris Tst\/8402: no receiving library\z/, '... with the reason our own code gives, and nothing else of the text' );
+};
+
+subtest 'the migrate_supply tool' => sub {
+    plan tests => 7;
+    my $tool = 'Koha/Plugin/Com/OpenFifth/Libris/tools/migrate_supply.pl';
+    ok( -f $tool, 'the tool exists' );
+    is( system("$^X -c $tool 2>/dev/null"), 0, 'perl -c passes' );
+    my $out = qx{$^X $tool --help 2>/dev/null};
+    like( $out, qr/--confirm/, '--help prints the usage' );
+    # Not run for real here: constructing the plugin can run its upgrade (DDL commits) on the shared database.
+    open my $fh, '<', $tool or die $!;
+    my $code = do { local $/; <$fh> };
+    like( $code, qr/BEGIN \{ \$ENV\{LIBRIS_SKIP_UPGRADE_MIGRATION\} = 1 \}.*Libris->new/s, 'it sets the flag before the plugin is constructed' );
+    like( $code, qr/no ILL supply drivers/, 'it says clearly when the supply framework is missing' );
+    like( $code, qr/dry_run => \$confirm \? 0 : 1/, 'and migrates only with --confirm' );
+    like( $code, qr/version is already recorded.*if grep \{ \/\^would_\/ \} keys %count/s, 'a dry run with pending work says the version is already recorded' );
+};
+
 $schema->storage->txn_rollback;
 done_testing();
