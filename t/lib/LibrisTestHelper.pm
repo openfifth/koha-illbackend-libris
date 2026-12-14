@@ -227,7 +227,7 @@ sub mock_client {
   ensure_supply_tables();
 
 Creates the plugin's supply tables by calling
-C<Koha::Plugin::Com::OpenFifth::Libris::Supply::Store-E<gt>ensure_tables> when that
+C<Koha::Plugin::Com::OpenFifth::Libris::Supply::Store-E<gt>install> when that
 module can be loaded, and does nothing otherwise, so tests that call it keep working
 before the Store exists. C<CREATE TABLE> commits implicitly: call it before C<txn_begin>.
 
@@ -236,7 +236,7 @@ before the Store exists. C<CREATE TABLE> commits implicitly: call it before C<tx
 sub ensure_supply_tables {
     my $store = 'Koha::Plugin::Com::OpenFifth::Libris::Supply::Store';
     return unless eval "require $store; 1";    ## no critic (ProhibitStringyEval)
-    $store->ensure_tables;
+    $store->new( { plugin => plugin() } )->install;
     return;
 }
 
