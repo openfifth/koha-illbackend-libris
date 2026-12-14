@@ -85,4 +85,45 @@ my %labels = (
 is( $driver->status_label($_), $labels{$_}, "label of $_" ) for sort keys %labels;
 is( $driver->status_label('XX'), 'XX', 'an unknown code is its own label' );
 
+# The labels and translate_status are two tables of the same statuses. The migration writes
+# the label (Migrate::request_data) and the driver reads it back with translate_status, so a
+# label that drifts from the text Libris uses loses the status of every migrated request.
+{
+    require Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate;
+    {
+        package FakeAttributes;
+        sub new  { return bless { list => [] }, shift }
+        sub next { return }
+        package FakeLegacy;
+        sub new                 { my ( $class, %o ) = @_; return bless {%o}, $class }
+        sub extended_attributes { return FakeAttributes->new }
+        sub orderid             { return $_[0]{orderid} }
+        sub medium              { return $_[0]{medium} }
+        sub status              { return $_[0]{status} }
+    }
+    my ( @label_drift, @migrate_drift );
+    foreach my $code ( sort keys %returned ) {
+        my $label = $driver->status_label($code);
+        push @label_drift, $code unless ( Koha::Plugin::Com::OpenFifth::Libris::translate_status($label) // '' ) eq $code;
+        my $data = Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate::request_data( FakeLegacy->new( orderid => '9001', status => "OUT_$code" ) );
+        push @migrate_drift, $code unless ( Koha::Plugin::Com::OpenFifth::Libris::translate_status( $data->{status} ) // '' ) eq $code;
+    }
+    is_deeply( \@label_drift, [], 'the label of every code translate_status returns translates back to that code' );
+    is_deeply( \@migrate_drift, [], '... and so does the status the migration rebuilds from OUT_<code>' );
+    is( Koha::Plugin::Com::OpenFifth::Libris::translate_status( $driver->status_label('AVSL') ), undef, 'the label of AVSL (ours) is not a status Libris sends' );
+}
+
+# What counts as personal is listed twice: @PERSONAL_KEYS (the plugin's copy of a request)
+# and @ANON_ATTRIBUTES plus end_user_* (the legacy ILL request, where the hash end_user is
+# flattened to end_user_<field>). A key added to one list only leaves data behind on Close.
+{
+    require Koha::Plugin::Com::OpenFifth::Libris::Supply::Store;
+    no warnings 'once';
+    my %store  = map { $_ => 1 } @Koha::Plugin::Com::OpenFifth::Libris::Supply::Store::PERSONAL_KEYS;
+    my %legacy = map { $_ => 1 } @Koha::Plugin::Com::OpenFifth::Libris::ANON_ATTRIBUTES;
+    ok( scalar( keys %store ) && scalar( keys %legacy ), 'both lists of personal keys are there' );
+    is_deeply( [ sort grep { $_ ne 'end_user' && !$legacy{$_} } keys %store ], [], 'every personal key of the store is blanked in the legacy copy' );
+    is_deeply( [ sort grep { !$store{ /^end_user_/ ? 'end_user' : $_ } } keys %legacy ], [], 'every attribute blanked in the legacy copy is a personal key of the store' );
+}
+
 done_testing;
