@@ -23,6 +23,7 @@ use base 'Koha::ILL::Supply::Driver';
 
 use Koha::Plugin::Com::OpenFifth::Libris::Supply::Store;
 use Koha::Plugin::Com::OpenFifth::Libris::Supply::Client;
+use Koha::ILL::Supply;
 use Koha::ILL::Supply::Event;
 use Koha::ILL::Supply::Partner;
 use Koha::ILL::Supply::Partners;
@@ -477,6 +478,142 @@ sub request_metadata {
     my $p   = $row->{payload} || {};
     my %map = ( title => 'title', author => 'author', publisher => 'imprint', publication_date => 'year' );
     return { map { ( defined $p->{ $map{$_} } && length $p->{ $map{$_} } ) ? ( $_ => $p->{ $map{$_} } ) : () } keys %map };
+}
+
+my @RESPONSES = (
+    [ 1 => 'Utlånad' ],            [ 2 => 'Förkommen' ],        [ 3 => 'Utlånas ej' ],
+    [ 4 => 'Finns ej' ],           [ 5 => 'F n ej tillgänglig' ], [ 6 => 'Ej anländ' ],
+    [ 7 => 'Reserverad för er' ],  [ 8 => 'Övrigt' ],           [ 9 => 'Levererad' ],
+);
+
+my %LIFECYCLE = map { $_ => 1 } qw( hold_created hold_waiting hold_waiting_reverted hold_cancelled checkout loan_completed );
+
+=head2 available_actions
+
+  my $actions = $driver->available_actions($request);
+
+The staff actions offered for a request, by its Libris status (C<driver_status>):
+C<Read> (C<Läst>) for C<UTEL> and C<REM>; C<Respond> (C<Svara>, with the answer to
+send) for C<UTEL>, C<REM>, C<LAST>, C<KANRES> and C<RES>; and C<Close> (C<Avsluta>,
+which also removes the end user's personal data) when the request is completed,
+unfilled or cancelled, or has status C<LEV>, C<RESAD>, C<KANRES>, C<NEG> or C<MAK>.
+Nothing is offered once the request is C<AVSL> or when the status is unknown. No
+action declares a C<status>: the new status comes from the Libris answer.
+
+=cut
+
+sub available_actions {
+    my ( $self, $request ) = @_;
+    my $native = $request->driver_status // '';
+    return [] if $native eq 'AVSL';
+
+    my %base = (
+        UTEL   => [qw( Read Respond )],
+        REM    => [qw( Read Respond )],
+        LAST   => [qw( Respond )],
+        KANRES => [qw( Respond )],
+        RES    => [qw( Respond )],
+    );
+    my %closable = map { $_ => 1 } qw( LEV RESAD KANRES NEG MAK );
+    my $known    = exists $base{$native} || $closable{$native} || exists $STATUS_MAP{$native};
+    return [] unless $known;
+
+    my @ids = @{ $base{$native} || [] };
+    push @ids, 'Close' if $closable{$native} || grep { $request->status eq $_ } qw( completed unfilled cancelled );
+
+    my %declaration = (
+        Read    => { id => 'Read', label => 'Läst', fields => [] },
+        Respond => {
+            id     => 'Respond',
+            label  => 'Svara',
+            fields => [
+                {
+                    name     => 'response_id',
+                    type     => 'select',
+                    label    => 'Svar',
+                    required => 1,
+                    options  => [ map { { value => $_->[0], label => $_->[1] } } @RESPONSES ],
+                },
+                { name => 'added_response', type => 'text',    label => 'Kommentar',      required => 0 },
+                { name => 'may_reserve',    type => 'boolean', label => 'Kan reserveras', required => 0 },
+            ],
+        },
+        Close => {
+            id          => 'Close',
+            label       => 'Avsluta',
+            style       => 'danger',
+            fields      => [],
+            description => 'Avslutar ärendet och tar bort låntagarens personuppgifter. Kan inte ångras.',
+        },
+    );
+    return [ map { $declaration{$_} } @ids ];
+}
+
+=head2 send_update
+
+  my $ok = $driver->send_update( $request, { action => 'Read', payload => {} } );
+
+Called by C<< Koha::ILL::Supply->perform_action >> inside the action's transaction.
+C<Read> tells Libris the request is read (the store row, see
+L<Koha::Plugin::Com::OpenFifth::Libris::Supply::Store/find_for_request>, gives the
+sigil to act as and the order), records the new C<last_modified> and applies the
+status of the answer (C<LAST> when it has none) through C<_apply_native_status>.
+Dies when the plugin holds no copy of the request or Libris refuses; the core then
+rolls the action back. The hold and loan notices of the core (C<hold_created>,
+C<hold_waiting>, C<hold_waiting_reverted>, C<hold_cancelled>, C<checkout>,
+C<loan_completed>) change nothing at Libris: they are logged and acknowledged. Any
+other action returns 0.
+
+=cut
+
+sub send_update {
+    my ( $self, $request, $event ) = @_;
+    my $action = ref $event eq 'HASH' ? $event->{action} : undef;
+    return 0 unless defined $action;
+
+    if ( $LIFECYCLE{$action} ) {
+        Koha::Logger->get->info( "Libris supply: $action noted for request " . $request->id );
+        return 1;
+    }
+    return $self->_send_read($request) if $action eq 'Read';
+    return 0;
+}
+
+sub _send_read {
+    my ( $self, $request ) = @_;
+    require Koha::Plugin::Com::OpenFifth::Libris;
+
+    my $row = $self->store->find_for_request($request) or die 'no Libris data for request ' . $request->id . "\n";
+    my $answer = try {
+        $self->client->update( $row->{sigil}, $request->external_id, 'read', {} );
+    } catch {
+        die 'Libris Read failed for ' . $row->{sigil} . '/' . $request->external_id . ': ' . $self->clean_error($_) . "\n";
+    };
+    $answer = {} unless ref $answer eq 'HASH';
+
+    $self->store->set_last_modified( $row->{id}, $answer->{last_modified} ) if defined $answer->{last_modified};
+    my $code = ( defined $answer->{status} ? Koha::Plugin::Com::OpenFifth::Libris::translate_status( $answer->{status} ) : undef ) // 'LAST';
+    $self->_apply_native_status( $request, $code );
+    return 1;
+}
+
+# Hands a status_changed event for the request to the core, the same path a remote
+# change takes. Dies when the core does not return the request.
+sub _apply_native_status {
+    my ( $self, $request, $code, $extra ) = @_;
+    my $result = Koha::ILL::Supply->process_event(
+        Koha::ILL::Supply::Event->new(
+            {
+                type    => 'status_changed',
+                driver  => $self,
+                partner => $request->partner,
+                request => $request,
+                payload => { driver_status => $code, %{ $extra || {} } },
+            }
+        )
+    );
+    die "Libris status $code could not be applied to request " . $request->id . "\n" unless $result;
+    return $result;
 }
 
 1;
