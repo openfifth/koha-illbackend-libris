@@ -331,6 +331,44 @@ subtest 'a request closed in 1.x is not brought back' => sub {
     unregister_supply_driver();
 };
 
+subtest 'a total outage is a failure, a partial one is not' => sub {
+    plan tests => 9;
+    libris_config( { libraries => { Tst => { libris_key => 'testkey' }, Ts2 => { libris_key => 'otherkey' } } } );
+    my $driver = supply_driver();
+    my %down   = ( Tst => 1, Ts2 => 1 );
+    my ( $mock, $calls ) = mock_client(
+        {
+            get => sub {
+                my ( $self, $sigil, $fragment ) = @_;
+                die "Libris GET failed for api-key testkey otherkey: 500 Can't connect\n" if $down{$sigil};
+                return fixture('library_Zzz') if $fragment =~ m{^libraries/};
+                return { count => 0, ill_requests => [] };
+            },
+        }
+    );
+    @logged = ();
+    throws_ok { $driver->poll( { partner => undef } ) } qr/\ALibris: every request list failed\n\z/, 'every mode of every sigil failed: poll dies, naming no sigil and no key';
+    is( ( scalar grep { $_->[0] eq 'error' } @logged ), 10, '... after logging each failed read' );
+    is( ( scalar grep { $_->[0] eq 'get' } @$calls ), 10, '... and trying them all' );
+
+    @logged = ();
+    my $result = Koha::ILL::Supply->poll_all( { driver => 'Libris' } );
+    is( scalar @{ $result->{failed} }, 1, 'the core records one failure' );
+    unlike( join( "\n", ( map { join ' ', grep { defined && !ref } @$_ } @logged ), map { ref $_ eq 'HASH' ? join( ' ', map { $_ // '' } values %$_ ) : "$_" } @{ $result->{failed} } ), qr/testkey|otherkey/, '... without a key in it or in the log' );
+
+    %down = ( Ts2 => 1 );
+    @logged = ();
+    my $events;
+    lives_ok { $events = $driver->poll( { partner => undef } ) } 'one sigil down: poll lives';
+    is( ( scalar grep { $_->[0] eq 'error' } @logged ), 5, '... and logs the failed reads' );
+    $result = Koha::ILL::Supply->poll_all( { driver => 'Libris' } );
+    is_deeply( $result->{failed}, [], '... and the core records no failure' );
+
+    %down = ();
+    lives_ok { $driver->poll( { partner => undef } ) } 'nothing listed anywhere is not an outage';
+    unregister_supply_driver();
+};
+
 subtest 'no configuration at all' => sub {
     plan tests => 2;
     libris_config( { libraries => {} } );
