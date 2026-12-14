@@ -752,6 +752,22 @@ sub environment_warnings {
     return \@warnings;
 }
 
+=head3 ill_supply_driver
+
+Hook for the C<ill_supply_driver> plugin category (Koha 27.05, or Bugs
+44444/44483): returns the Libris supply driver, or nothing when this Koha has no
+supply drivers. Cheap on purpose, the registry calls it often: the driver does
+not load the configuration until it needs it.
+
+=cut
+
+sub ill_supply_driver {
+    my ($self) = @_;
+    return unless _supply_framework_available();
+    require Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver;
+    return Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver->new( { plugin => $self } );
+}
+
 =head3 ill_backend
 
 Required method for the C<ill_backend> plugin category. Returns the backend
