@@ -294,6 +294,9 @@ after it;
 cancelled (C<AVBEST>) and the request has no pending cancel, or when Libris withdrew or
 completed a cancel (C<EJAVB>, C<MAK>) and the request still has a pending action.
 C<AVBEST> sets C<pending_action> to C<cancel>; C<EJAVB> and C<MAK> clear it.
+Nothing is compared, emitted or stored when the C<last_modified> of C<data> is older
+than the one of the copy (compared as strings, the format is fixed): a staff action
+has been answered by Libris since that snapshot was fetched.
 
 =back
 
@@ -352,6 +355,11 @@ sub events_for_request {
         Koha::Logger->get->info("Libris supply: $sigil/$lf was closed as an ILL request and is left alone");
         return [];
     }
+
+    # A snapshot older than the copy we hold (a staff action answered by Libris after this
+    # list was fetched) says nothing new: comparing it would undo the action for one cycle.
+    my ( $seen, $held ) = ( $data->{last_modified} // '', ( $row || {} )->{last_modified} // '' );
+    return [] if $request && length $seen && length $held && $seen lt $held;
 
     my $biblio_id = $args->{biblio_id};
     my $bib_id    = $data->{bib_id};
@@ -435,16 +443,23 @@ sub poll_modes {
 
 Reads every mode of L</poll_modes> for every sigil of the configuration (sorted) and
 returns the L<Koha::ILL::Supply::Event>s of L</events_for_request> as an arrayref. Called
-once for the whole driver and outside any transaction (C<poll_scope> is C<driver>), so
-it decides what to emit by comparing Libris with the Koha requests: an event whose
-processing failed is emitted again by the next poll, and nothing is emitted for a
-request that is up to date.
+once for the whole driver and outside any transaction (C<poll_scope> is C<driver>),
+except under the outer transaction of the cron script: F<misc/cronjobs/ill_supply_poll.pl>
+wraps the whole C<poll_all>, this poll included, in one transaction and rolls it back
+without C<--confirm>, so what the poll writes itself (the plugin's table, partners,
+patrons) is kept by a direct C<< Koha::ILL::Supply->poll_all >> and by C<--confirm>, and
+undone by a dry run of the script. It decides what to emit by comparing Libris with the
+Koha requests: an event whose processing failed is emitted again by the next poll, and
+nothing is emitted for a request that is up to date.
 
 A request that several modes of one sigil list is handled once, using the entry with
 the greater C<last_modified> (the first one on a tie). Each mode read of a sigil, and each request, is isolated: a failure is logged with
 the sigil and mode, or the C<lf_number> and the cleaned error (never the API key, never request or
-end-user data) and skipped. Dies only when there is no configuration at all. Never
-changes anything at Libris.
+end-user data) and skipped. Dies when there is no configuration at all, and, after
+trying them all, when every mode read of every sigil failed (C<Libris: every request
+list failed>, no sigil and no key in it: Libris is down or no key is accepted), so the
+core records one failure and the cron script exits non-zero. A partial failure is only
+logged. Never changes anything at Libris.
 
 =cut
 
@@ -458,10 +473,12 @@ sub poll {
     my $logger = Koha::Logger->get;
     my $modes  = $self->poll_modes;
     my @events;
+    my ( $reads, $failed ) = ( 0, 0 );
 
     foreach my $sigil (@sigils) {
         my ( %best, @order );
         foreach my $mode (@$modes) {
+            $reads++;
             try {
                 my $answer = $self->client->requests( $sigil, $mode );
                 die "unexpected answer\n" unless ref $answer eq 'HASH';
@@ -480,6 +497,7 @@ sub poll {
                     }
                 }
             } catch {
+                $failed++;
                 $logger->error( "Libris poll: $sigil/$mode failed: " . $self->clean_error($_) );
             };
         }
@@ -493,6 +511,9 @@ sub poll {
             };
         }
     }
+
+    # not one list could be read: Libris is down or no key works. Each read is in the log.
+    die "Libris: every request list failed\n" if $reads && $failed == $reads;
 
     return \@events;
 }

@@ -284,6 +284,39 @@ subtest 'requests that already exist' => sub {
     is( request_of(9181)->status, 'requested', 'still requested' );
 };
 
+subtest 'a snapshot older than what is stored changes nothing' => sub {
+    plan tests => 9;
+    my $data = sample_request( { lf_number => '9170', request_id => 'Tst-9170', last_modified => '2026-11-30 10:00:00' } );
+    process( events($data) );
+    my $request = request_of(9170);
+    my $row     = $driver->store->find( { sigil => 'Tst', lf_number => '9170' } );
+
+    # staff pressed Läst after the poll had fetched its list: Libris answered LAST with a newer stamp
+    $driver->store->set_last_modified( $row->{id}, '2026-11-30 10:05:00' );
+    $request->transition( $request->status, { driver_status => 'LAST' } );
+
+    is_deeply( events($data), [], 'the older snapshot (UTEL) emits nothing' );
+    is( request_of(9170)->driver_status, 'LAST', 'the status of the action stays' );
+    is( $driver->store->find( { sigil => 'Tst', lf_number => '9170' } )->{last_modified}, '2026-11-30 10:05:00', 'the stored stamp is not set back' );
+
+    my $same = events( { %$data, last_modified => '2026-11-30 10:05:00' } );
+    is( scalar @$same, 1, 'a snapshot of the same age is compared' );
+    is( $same->[0]->payload->{driver_status}, 'UTEL', '... and wins' );
+    $driver->store->set_last_modified( $row->{id}, '2026-11-30 10:05:00' );
+
+    my $newer = events( { %$data, status => 'Negativt svar', last_modified => '2026-11-30 10:06:00' } );
+    is( scalar @$newer, 1, 'a newer snapshot is compared' );
+    is( $newer->[0]->payload->{driver_status}, 'NEG', '... and emits the new status' );
+
+    $driver->store->set_last_modified( $row->{id}, '2026-11-30 10:09:00' );
+    is( scalar @{ events( { %$data, last_modified => undef } ) }, 1, 'a snapshot without a stamp is compared' );
+
+    # a lost event is still healed from an older snapshot: there is no request to protect
+    $driver->store->set_last_modified( $row->{id}, '2026-11-30 10:09:00' );
+    request_of(9170)->delete;
+    is( events($data)->[0]->type, 'received', 'without a request the older snapshot is still received' );
+};
+
 subtest 'an anonymised request is left alone' => sub {
     plan tests => 3;
     my $data = sample_request( { lf_number => '9150' } );

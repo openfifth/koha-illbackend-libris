@@ -141,4 +141,14 @@ my $legacy = $class->new( { config => { libris_sigil => 'Old', libris_key => 'ol
 $legacy->get( 'Old', 'x' );
 is( $sent[-1]->header('api-key'), 'oldkey', 'libris_key is used when libris_sigil matches' );
 
+# --- a hanging Libris must not hold the poll (and its transaction) for LWP's 180 seconds
+{
+    my @timeouts;
+    @answers = ( json_response( 200, {} ), json_response( 200, { ill_requests => [ { last_modified => 'x' } ] } ), json_response( 200, {} ) );
+    $ua->redefine( request => sub { my ( $self, $req ) = @_; push @timeouts, $self->timeout; push @sent, $req; return shift @answers } );
+    $client->get( 'Tst', 'x' );
+    $client->update( 'Tst', '9001', 'read', {} );
+    is_deeply( [ sort { $a <=> $b } keys %{ { map { $_ => 1 } @timeouts } } ], [30], 'every call to Libris has a timeout of 30 seconds' ) or diag explain \@timeouts;
+}
+
 done_testing;

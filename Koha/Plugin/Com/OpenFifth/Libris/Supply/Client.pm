@@ -190,9 +190,12 @@ The L<HTTP::Response> of the last call, or undef before any call.
 
 sub last_response { return $_[0]->{last_response} }
 
+# Libris gets 30 seconds to answer (LWP waits 180 by default): the poll, and under the cron
+# script its transaction, must not hang on it.
 sub _ua {
     my $ua = LWP::UserAgent->new;
     $ua->agent('Koha ILL');
+    $ua->timeout(30);
     return $ua;
 }
 
