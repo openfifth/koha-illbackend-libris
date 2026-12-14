@@ -1424,6 +1424,7 @@ complete status code.
 sub translate_status {
 
     my ( $raw_status ) = @_;
+    return undef unless defined $raw_status;    # explicit undef: also right in list context
     my %map = (
         'Kan reserveras' => 'KANRES', # Can be reserved
         'Reservation'    => 'RES',    # Requesting library has requested a reservation

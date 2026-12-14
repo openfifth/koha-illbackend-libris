@@ -242,7 +242,8 @@ sub set_last_modified {
   $store->anonymise($id);
 
 Removes the end-user block, removes any C<@PERSONAL_KEYS> from the payload and sets
-C<anonymised_on>. Later upserts of the row change nothing.
+C<anonymised_on>. Later upserts of the row change nothing, and anonymising again keeps
+the first C<anonymised_on>.
 
 =cut
 
@@ -255,7 +256,7 @@ sub anonymise {
     return 0 unless defined $payload;
     my $data = $json->decode($payload);
     delete @$data{@PERSONAL_KEYS};
-    $dbh->do( "UPDATE `$table` SET payload = ?, end_user = NULL, anonymised_on = NOW() WHERE id = ?",
+    $dbh->do( "UPDATE `$table` SET payload = ?, end_user = NULL, anonymised_on = NOW() WHERE id = ? AND anonymised_on IS NULL",
         undef, $json->encode($data), $id );
     return 1;
 }
