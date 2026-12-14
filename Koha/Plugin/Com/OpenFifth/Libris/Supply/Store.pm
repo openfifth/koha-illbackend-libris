@@ -142,7 +142,7 @@ sub upsert {
             payload = IF(anonymised_on IS NULL, VALUES(payload), payload),
             last_modified = IF(anonymised_on IS NULL, VALUES(last_modified), last_modified),
             end_user = IF(anonymised_on IS NULL, VALUES(end_user), end_user),
-            legacy_illrequest_id = IF(anonymised_on IS NULL, COALESCE(VALUES(legacy_illrequest_id), legacy_illrequest_id), legacy_illrequest_id)",
+            legacy_illrequest_id = IF(anonymised_on IS NULL, COALESCE(legacy_illrequest_id, VALUES(legacy_illrequest_id)), legacy_illrequest_id)",
         undef, $sigil, $lf, $payload, $data->{last_modified}, $end_user, $args->{legacy_illrequest_id}
     );
     return $self->find( { sigil => $sigil, lf_number => $lf } );
@@ -223,6 +223,77 @@ sub link {
         undef, $request_id, $id
     );
     return $rows > 0 ? 1 : 0;
+}
+
+=head2 link_legacy
+
+  $store->link_legacy( $request, $legacy_illrequest_id );
+
+Sets C<legacy_illrequest_id> on the rows of the Koha::ILL::Supply::Request (the linked
+ones and the unlinked ones with its C<external_id>, as in L</anonymise_for_request>).
+A row that has been anonymised, or that carries another legacy id, is left alone. Returns the number of rows changed.
+
+=cut
+
+sub link_legacy {
+    my ( $self, $request, $legacy_id ) = @_;
+    return C4::Context->dbh->do(
+        'UPDATE `' . $self->_table . '` SET legacy_illrequest_id = ? WHERE anonymised_on IS NULL AND (legacy_illrequest_id IS NULL OR legacy_illrequest_id = ?) AND (ill_supply_request_id = ? OR (ill_supply_request_id IS NULL AND lf_number = ?))',
+        undef, $legacy_id, $legacy_id, $request->id, $request->external_id
+    ) + 0;
+}
+
+=head2 set_legacy
+
+  $store->set_legacy( $id, $legacy_illrequest_id );
+
+Sets C<legacy_illrequest_id> on the row; a row that has been anonymised or that carries another legacy id is left alone.
+Returns 1 when the row changed, 0 otherwise.
+
+=cut
+
+sub set_legacy {
+    my ( $self, $id, $legacy_id ) = @_;
+    my $rows = C4::Context->dbh->do(
+        'UPDATE `' . $self->_table . '` SET legacy_illrequest_id = ? WHERE id = ? AND anonymised_on IS NULL AND (legacy_illrequest_id IS NULL OR legacy_illrequest_id = ?)',
+        undef, $legacy_id, $id, $legacy_id
+    );
+    return $rows > 0 ? 1 : 0;
+}
+
+=head2 legacy_linked
+
+  my $count = $store->legacy_linked($legacy_illrequest_id);
+
+The number of rows that have not been anonymised and carry the legacy request id.
+
+=cut
+
+sub legacy_linked {
+    my ( $self, $legacy_id ) = @_;
+    my ($n) = C4::Context->dbh->selectrow_array(
+        'SELECT COUNT(*) FROM `' . $self->_table . '` WHERE legacy_illrequest_id = ? AND anonymised_on IS NULL',
+        undef, $legacy_id
+    );
+    return $n;
+}
+
+=head2 legacy_ids_for_request
+
+  my @ids = $store->legacy_ids_for_request($request);
+
+The legacy request ids carried by the rows of the Koha::ILL::Supply::Request that have
+not been anonymised (the linked rows and the unlinked ones with its C<external_id>), sorted.
+
+=cut
+
+sub legacy_ids_for_request {
+    my ( $self, $request ) = @_;
+    my $ids = C4::Context->dbh->selectcol_arrayref(
+        'SELECT DISTINCT legacy_illrequest_id FROM `' . $self->_table . '` WHERE legacy_illrequest_id IS NOT NULL AND anonymised_on IS NULL AND (ill_supply_request_id = ? OR (ill_supply_request_id IS NULL AND lf_number = ?)) ORDER BY legacy_illrequest_id',
+        undef, $request->id, $request->external_id
+    );
+    return @$ids;
 }
 
 =head2 set_last_modified

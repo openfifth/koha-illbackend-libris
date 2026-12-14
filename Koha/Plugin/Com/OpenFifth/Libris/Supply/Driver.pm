@@ -724,13 +724,7 @@ sub _close {
     if ( $row->{legacy_illrequest_id} ) {
         $self->_remove_stub_record( $request, $who ) if $request->biblio_id;
         if ( my $legacy = Koha::ILL::Requests->find( $row->{legacy_illrequest_id} ) ) {
-            $legacy->borrowernumber($anon)->store;
-            no warnings 'once';    ## no critic (ProhibitNoWarnings) the plugin is required above
-            my %personal = map { $_ => 1 } @Koha::Plugin::Com::OpenFifth::Libris::ANON_ATTRIBUTES, 'message';
-            foreach my $attribute ( $legacy->extended_attributes->as_list ) {
-                next unless $personal{ $attribute->type } || $attribute->type =~ /^end_user_/;
-                $attribute->update( { value => '' } );
-            }
+            $self->anonymise_legacy( $legacy, $anon );
         }
     }
 
@@ -743,6 +737,30 @@ sub _close {
         :                                                                      undef;
     my $result = $self->_apply_native_status( $request, 'AVSL', { status => $target, pending_action => undef } );
     die "$who: the request did not end up closed\n" unless ( $result->driver_status // '' ) eq 'AVSL';
+    return 1;
+}
+
+=head2 anonymise_legacy
+
+  $driver->anonymise_legacy( $legacy_illrequest, $anonymous_borrowernumber_or_undef );
+
+Removes the end user from a legacy ILL request: its patron becomes the anonymous
+patron (when given) and its personal attributes are blanked: those of
+C<@Koha::Plugin::Com::OpenFifth::Libris::ANON_ATTRIBUTES>, every C<end_user_*>
+attribute and the free-text C<message>. Used by Close and by the migration.
+
+=cut
+
+sub anonymise_legacy {
+    my ( $self, $legacy, $anon ) = @_;
+    require Koha::Plugin::Com::OpenFifth::Libris;
+    $legacy->borrowernumber($anon)->store if $anon;
+    no warnings 'once';    ## no critic (ProhibitNoWarnings) the plugin is required above
+    my %personal = map { $_ => 1 } @Koha::Plugin::Com::OpenFifth::Libris::ANON_ATTRIBUTES, 'message';
+    foreach my $attribute ( $legacy->extended_attributes->as_list ) {
+        next unless $personal{ $attribute->type } || $attribute->type =~ /^end_user_/;
+        $attribute->update( { value => '' } );
+    }
     return 1;
 }
 
