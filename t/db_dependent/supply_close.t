@@ -312,6 +312,71 @@ subtest 'Close from accepted and conditional ends cancelled' => sub {
     }
 };
 
+subtest 'Close from every Libris status' => sub {
+    my %by_code = (
+        UTEL   => [ 'Uteliggande',    'requested',   'cancelled' ],
+        REM    => [ 'Remitterad',     'requested',   'cancelled' ],
+        LAST   => [ 'Läst',           'requested',   'cancelled' ],
+        RES    => [ 'Reservation',    'requested',   'cancelled' ],
+        AVBEST => [ 'Avbeställd',     'requested',   'cancelled' ],
+        EJAVB  => [ 'Ej avbeställd!', 'requested',   'cancelled' ],
+        KANRES => [ 'Kan reserveras', 'conditional', 'cancelled' ],
+        RESAD  => [ 'Reserverad',     'accepted',    'cancelled' ],
+        LEV    => [ 'Levererad',      'shipped',     'completed' ],
+        NEG    => [ 'Negativt svar',  'unfilled',    'unfilled' ],
+        MAK    => [ 'Makulerad',      'cancelled',   'cancelled' ],
+    );
+    plan tests => 2 + 7 * keys %by_code;
+    is_deeply( [ sort keys %by_code, 'AVSL' ], [ sort keys %{ $driver->status_map } ], 'every status of the driver is covered' );
+    my $lf = 9610;
+    my %lf_of = map { $_ => $lf++ } sort keys %by_code;
+    my ($result) = poll_with( delivered => [ map { libris_data( 'delivered', $lf_of{$_}, $by_code{$_}[0], { message => 'Test Testsson ringde' } ) } sort keys %by_code ] );
+    is_deeply( $result->{failed}, [], 'the requests are created' );
+    foreach my $code ( sort keys %by_code ) {
+        my ( $text, $before, $after ) = @{ $by_code{$code} };
+        my $request = request_of( $lf_of{$code} );
+        is( join( '/', $request->driver_status, $request->status ), "$code/$before", "$code: starts $before" );
+        ok( ( grep { $_->{id} eq 'Close' } @{ $driver->available_actions($request) } ), "$code: Close is offered" );
+        ok( Koha::ILL::Supply->perform_action( $request, 'Close', {} ), "$code: Close" );
+        $request->discard_changes;
+        is( $request->status,         $after, "$code: ends $after" );
+        is( $request->driver_status,  'AVSL', "$code: AVSL" );
+        is( $request->pending_action, undef,  "$code: no pending action" );
+        unlike( raw_row( $lf_of{$code} ), qr/Testsson|TESTCARD1|example\.org|ringde/, "$code: the end user is gone" );
+    }
+};
+
+subtest 'Close reaches the legacy copy whichever row carries it' => sub {
+    plan tests => 6;
+    my ($result) = poll_with( delivered => [ libris_data( 'delivered', 9511 ) ] );
+    my $request = request_of(9511);
+    my $first   = $store->find( { sigil => 'Tst', lf_number => '9511' } );
+    $store->link( $first->{id}, $request->id );
+    my @legacy  = map {
+        my $patron = $builder->build_object( { class => 'Koha::Patrons' } );
+        my $row    = $builder->build_object( { class => 'Koha::ILL::Requests', value => { backend => 'Libris', status => 'OUT_MIGRATED', orderid => '9511', borrowernumber => $patron->borrowernumber } } );
+        Koha::ILL::Request::Attribute->new( { illrequest_id => $row->id, type => $_->[0], value => $_->[1] } )->store
+            for [ end_user_last_name => 'Testsson' ], [ user_id => 'TESTCARD1' ], [ title => 'Kvar' ];
+        $row;
+    } 1 .. 2;
+    # the oldest row (the one Close reads) carries no legacy id; two later rows, one of them unlinked, do
+    my $second = $store->upsert( { sigil => 'Ts2', lf_number => '9511', data => libris_data( 'delivered', 9511 ), legacy_illrequest_id => $legacy[0]->id } );
+    $store->link( $second->{id}, $request->id );
+    $store->upsert( { sigil => 'Ts3', lf_number => '9511', data => libris_data( 'delivered', 9511 ), legacy_illrequest_id => $legacy[1]->id } );
+    is( $store->find_for_request($request)->{id}, $first->{id}, 'precondition: Close reads the oldest row' );
+    is( $first->{legacy_illrequest_id}, undef, '... which has no legacy id' );
+    ok( Koha::ILL::Supply->perform_action( $request, 'Close', {} ), 'Close' );
+    for my $n ( 0, 1 ) {
+        my $copy = Koha::ILL::Requests->find( $legacy[$n]->id );
+        is_deeply(
+            [ $copy->borrowernumber, attr( $copy, 'end_user_last_name' ), attr( $copy, 'user_id' ), attr( $copy, 'title' ) ],
+            [ $anon->borrowernumber, '', '', 'Kvar' ],
+            'legacy copy ' . ( $n + 1 ) . ' is anonymised'
+        );
+    }
+    unlike( rows_text(9511), qr/Testsson|TESTCARD1|example\.org/, 'every row is clean' );
+};
+
 subtest 'a status the core does not apply makes Close fail and roll back' => sub {
     plan tests => 4;
     my ($result) = poll_with( delivered => [ libris_data( 'delivered', 9701, 'Levererad', { message => 'Test Testsson ringde' } ) ] );

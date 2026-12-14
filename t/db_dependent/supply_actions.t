@@ -53,14 +53,14 @@ my $driver = supply_driver();
 }
 
 subtest 'actions offered by state' => sub {
-    plan tests => 13;
+    plan tests => 14;
     my %want = (
-        9101 => [ 'Read', 'Respond' ],      # UTEL
-        9103 => ['Respond'],                # LAST
-        9105 => [ 'Respond', 'Close' ],     # KANRES
-        9106 => ['Close'],                  # NEG
-        9107 => ['Close'],                  # LEV
-        9104 => [],                         # AVBEST
+        9101 => [ 'Read', 'Respond', 'Close' ],    # UTEL
+        9103 => [ 'Respond', 'Close' ],            # LAST
+        9105 => [ 'Respond', 'Close' ],            # KANRES
+        9106 => ['Close'],                         # NEG
+        9107 => ['Close'],                         # LEV
+        9104 => ['Close'],                         # AVBEST
     );
     is_deeply( ids_for( $driver, request_of($_) ), $want{$_}, "$_: " . join( ',', @{ $want{$_} } ) || 'none' ) for sort keys %want;
 
@@ -79,6 +79,18 @@ subtest 'actions offered by state' => sub {
     is_deeply( ids_for( $driver, $finished ), [], 'AVSL: nothing' );
     $finished->transition( $finished->status, { driver_status => 'XXXX' } );
     is_deeply( ids_for( $driver, $finished ), [], 'unknown status: nothing' );
+
+    # Close is offered for every status the driver knows, whatever the status of the request
+    my %offered = ( UTEL => 'Read Respond Close', REM => 'Read Respond Close', LAST => 'Respond Close', RES => 'Respond Close', KANRES => 'Respond Close' );
+    my $any = request_of(9101);
+    my @wrong;
+    foreach my $code ( sort keys %{ $driver->status_map } ) {
+        $any->transition( $any->status, { driver_status => $code } );
+        my $want = $code eq 'AVSL' ? '' : $offered{$code} // 'Close';
+        push @wrong, $code unless join( ' ', @{ ids_for( $driver, $any ) } ) eq $want;
+    }
+    is_deeply( \@wrong, [], 'every known status but AVSL offers Close, next to Read and Respond where they apply' );
+    $any->transition( $any->status, { driver_status => 'UTEL' } );
 };
 
 subtest 'Read' => sub {
