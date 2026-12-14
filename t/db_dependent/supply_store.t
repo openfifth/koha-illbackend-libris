@@ -113,6 +113,25 @@ subtest 'anonymise twice keeps the first timestamp' => sub {
     is( $store->find( { sigil => 'Tst', lf_number => '9101' } )->{anonymised_on}, '2020-01-02 03:04:05', 're-anonymising does not reset anonymised_on' );
 };
 
+subtest 'anonymise a row without payload, and every row of a request' => sub {
+    my $table = plugin()->get_qualified_table_name('libris_requests');
+    my $dbh   = C4::Context->dbh;
+    my $a     = $store->upsert( { sigil => 'Tst', lf_number => '9190', data => { %$incoming, lf_number => 9190 } } );
+    my $b     = $store->upsert( { sigil => 'Ts2', lf_number => '9190', data => { %$incoming, lf_number => 9190, message => 'Test Testsson ringde' } } );
+    $dbh->do( "UPDATE `$table` SET payload = NULL WHERE id = ?", undef, $a->{id} );
+    $store->anonymise( $a->{id} );
+    my $row = $store->find( { sigil => 'Tst', lf_number => '9190' } );
+    is( $row->{end_user}, undef, 'NULL payload: end_user cleared' );
+    ok( $row->{anonymised_on}, 'NULL payload: anonymised_on set' );
+
+    my $request = $builder->build_object( { class => 'Koha::ILL::Supply::Requests' } );
+    $dbh->do( "UPDATE `$table` SET ill_supply_request_id = ?, anonymised_on = NULL WHERE id IN (?, ?)", undef, $request->id, $a->{id}, $b->{id} );
+    ok( !$store->anonymised_for_request( $request->id ), 'not anonymised yet' );
+    is( $store->anonymise_for_request($request), 2, 'anonymise_for_request: both rows' );
+    ok( $store->anonymised_for_request( $request->id ), 'anonymised_for_request' );
+    unlike( raw_text( $_->{id} ), qr/Testsson|TESTCARD1|example\.org|ringde/, 'row clean' ) for $a, $b;
+};
+
 subtest 'link, find_for_request, set_last_modified' => sub {
     my $row = $store->upsert( { sigil => 'Tst', lf_number => '9102', data => { %$incoming, lf_number => 9102 } } );
     my $request = $builder->build_object(
