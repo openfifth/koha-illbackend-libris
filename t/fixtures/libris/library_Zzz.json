@@ -1,0 +1,11 @@
+{
+   "count" : 1,
+   "libraries" : [
+      {
+         "is_active" : 1,
+         "library_code" : "Zzz",
+         "library_id" : 1,
+         "name" : "Testbib"
+      }
+   ]
+}
