@@ -8,7 +8,7 @@ use utf8;
 use Exporter 'import';
 our @EXPORT_OK = qw(
     plugin libris_config sample_request reset_plugin_state
-    fixture supply_framework_or_skip mock_client ensure_supply_tables
+    fixture supply_framework_or_skip mock_client ensure_supply_tables supply_driver unregister_supply_driver
 );
 
 use File::Basename qw( dirname );
@@ -237,6 +237,41 @@ sub ensure_supply_tables {
     my $store = 'Koha::Plugin::Com::OpenFifth::Libris::Supply::Store';
     return unless eval "require $store; 1";    ## no critic (ProhibitStringyEval)
     $store->new( { plugin => plugin() } )->install;
+    return;
+}
+
+=head2 supply_driver
+
+  my $driver = supply_driver();
+
+Builds the Libris supply driver for C<plugin()> and registers it with
+C<Koha::ILL::Supply::Registry>, so C<process_event> accepts it whether or not the
+plugin is installed. Returns the driver.
+
+=cut
+
+sub supply_driver {
+    require Koha::ILL::Supply::Registry;
+    require Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver;
+    my $driver = Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver->new( { plugin => plugin() } );
+    Koha::ILL::Supply::Registry->register($driver);
+    return $driver;
+}
+
+=head2 unregister_supply_driver
+
+  unregister_supply_driver();
+
+Takes back what C<supply_driver> registered: removes C<Libris> from the process-wide
+C<%Koha::ILL::Supply::Registry::REGISTERED>, so it does not leak into later tests of
+the same process. Call it at the end of a test that called C<supply_driver>.
+Drivers the plugin offers through the C<ill_supply_driver> hook are not affected.
+
+=cut
+
+sub unregister_supply_driver {
+    require Koha::ILL::Supply::Registry;
+    delete $Koha::ILL::Supply::Registry::REGISTERED{Libris};
     return;
 }
 
