@@ -237,6 +237,14 @@ subtest 'partner errors name the request and hide the key' => sub {
     is( partners('Nnn'), 0, 'nothing was created' );
 };
 
+subtest 'clean_error masks every configured key' => sub {
+    plan tests => 2;
+    my $d = Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver->new( { plugin => $driver->{plugin} } );
+    $d->{config} = { libris_key => 'topkey', libraries => { Tst => { libris_key => 'testkey' } } };
+    is( $d->clean_error("failed with topkey and testkey\n"), 'failed with *** and ***', 'top-level and per-sigil keys' );
+    is( $d->clean_error(undef), '', 'undef' );
+};
+
 subtest 'replay leaves the core request alone' => sub {
     plan tests => 3;
     my $data = sample_request( { lf_number => '9190', request_id => 'Tst-9190' } );
