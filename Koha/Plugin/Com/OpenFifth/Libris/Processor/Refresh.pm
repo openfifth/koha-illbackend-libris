@@ -59,6 +59,7 @@ sub run {
     my @errors;
     while ( my $req = $old_requests->next ) {
         next unless $req->orderid;
+        next if ( $req->status // '' ) eq 'OUT_MIGRATED';    # a supply request now: the poll owns it
         say "Going to refresh request with illrequest_id=", $req->illrequest_id if $options->{verbose};
 
         # The sigil of the library that placed the request is stored as the

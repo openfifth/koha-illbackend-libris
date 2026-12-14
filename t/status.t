@@ -47,9 +47,15 @@ foreach my $code ( values %expected ) {
 ok( exists $graph->{OUT_REM},  'OUT_REM is in the status graph' );
 ok( exists $graph->{OUT_AVSL}, 'OUT_AVSL is in the status graph' );
 is( $graph->{OUT_AVSL}{method}, 'close', 'OUT_AVSL is reached with close' );
-my @no_close = grep { /^OUT_/ && $_ ne 'OUT_AVSL' && !grep { $_ eq 'OUT_AVSL' } @{ $graph->{$_}{next_actions} } } keys %$graph;
-is_deeply( \@no_close, [], 'Every status of a request to us can be closed' );
+my @no_close = grep { /^OUT_/ && $_ ne 'OUT_AVSL' && $_ ne 'OUT_MIGRATED' && !grep { $_ eq 'OUT_AVSL' } @{ $graph->{$_}{next_actions} } } keys %$graph;
+is_deeply( \@no_close, [], 'Every status of a request to us can be closed (but a migrated one, which is a supply request now)' );
 ok( ( grep { $_ eq 'OUT_LAST' } @{ $graph->{OUT_REM}{next_actions} } ), 'A Remitterad request to us can be marked as read' );
+
+# A request moved to the supply framework has no actions left here
+ok( exists $graph->{OUT_MIGRATED}, 'OUT_MIGRATED is in the status graph' );
+is_deeply( $graph->{OUT_MIGRATED}{next_actions}, [], 'OUT_MIGRATED has no next actions' );
+is_deeply( $graph->{OUT_MIGRATED}{prev_actions}, [], '... and no previous actions' );
+is( $graph->{OUT_MIGRATED}{name}, 'Utlån Flyttad till Supply requests', '... and its name' );
 
 # The graph hangs together
 my @problems;
