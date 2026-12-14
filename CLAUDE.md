@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A Koha ILL (interlibrary loan) backend for Libris ILL, used by Swedish libraries. On the `plugin-backend` branch it is a **Koha ILL backend plugin** (`Koha::Plugin::Com::OpenFifth::Libris`, Koha 25.11+ only), following the pattern of the other Open Fifth backend plugins (`koha-ill-backend-plugin` is the baseline, `koha-ill-reprintsdesk` the fullest example). The legacy `Base.pm` backend (Koha 22.11 to 24.11) lives on `master`. Official API docs: <https://iller.libris.kb.se/librisfjarrlan/api/doc>.
+A Koha ILL (interlibrary loan) backend for Libris ILL, used by Swedish libraries. On the `plugin-backend` branch it is a **Koha ILL backend plugin** (`Koha::Plugin::Com::OpenFifth::Libris`, Koha 27.05+ only on this branch; the 1.x branch supports 25.11 to 26.11), following the pattern of the other Open Fifth backend plugins (`koha-ill-backend-plugin` is the baseline, `koha-ill-reprintsdesk` the fullest example). The legacy `Base.pm` backend (Koha 22.11 to 24.11) lives on `master`. Official API docs: <https://iller.libris.kb.se/librisfjarrlan/api/doc>.
 
 The plugin `name` metadata must stay `Libris`: Koha looks the backend plugin up by the name stored in `illrequests.backend`.
 

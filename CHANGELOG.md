@@ -12,6 +12,8 @@ along with the comparison links — do not edit the heading or the links by hand
 
 ## [Unreleased]
 
+## [2.0.0-rc] (unreleased, needs Koha 27.05)
+
 ### Breaking changes
 
 - Requests other libraries make to us (Libris utlån, `OUT_`) are now handled by a Koha ILL supply driver and need Koha 27.05 or later. They are no longer ILL requests: they are listed under Supply requests, no record, item or hold is created for them, and Import no longer creates ILL requests for them. Local reports and filters on `illrequests.status LIKE 'OUT_%'` stop seeing new requests to us.
@@ -72,4 +74,5 @@ along with the comparison links — do not edit the heading or the links by hand
 - `check_request.pl` sent no API key with the plugin configuration, and `check_config.pl` printed the API keys.
 - A lock that could not be created was reported as "already running".
 
-[Unreleased]: https://github.com/openfifth/koha-illbackend-libris/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/openfifth/koha-illbackend-libris/compare/v2.0.0...HEAD
+[2.0.0-rc]: https://github.com/openfifth/koha-illbackend-libris/compare/v1.0.0...v2.0.0

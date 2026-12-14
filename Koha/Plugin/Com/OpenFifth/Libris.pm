@@ -62,7 +62,7 @@ use Koha::ILL::Requests;
 use utf8;
 require Koha::SearchEngine::Search;
 
-our $VERSION = '1.0.0';
+our $VERSION         = '2.0.0';
 
 # Settings that are too structured for a simple form field; edited as JSON
 our @ADVANCED_KEYS = qw( subfields_for_942 reminders );
@@ -74,8 +74,8 @@ our $metadata = {
     name            => 'Libris',
     author          => 'Open Fifth',
     date_authored   => '2017-01-01',
-    date_updated    => '2026-12-01',
-    minimum_version => '25.11.00.000',
+    date_updated    => '2026-12-14',
+    minimum_version => '27.05.00.000',
     maximum_version => undef,
     version         => $VERSION,
     # Koha's plugin management screen only renders some fields, not 'license', so the licence is
