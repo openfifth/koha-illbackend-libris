@@ -241,9 +241,11 @@ sub set_last_modified {
 
   $store->anonymise($id);
 
-Removes the end-user block, removes any C<@PERSONAL_KEYS> from the payload and sets
+Removes the end-user block, removes any C<@PERSONAL_KEYS> and the free-text
+C<message> (which may name the end user) from the payload and sets
 C<anonymised_on>. Later upserts of the row change nothing, and anonymising again keeps
-the first C<anonymised_on>.
+the first C<anonymised_on>. A row without a payload is anonymised too. Returns 0 only
+when there is no such row.
 
 =cut
 
@@ -252,13 +254,53 @@ sub anonymise {
     my $dbh   = C4::Context->dbh;
     my $table = $self->_table;
 
-    my ($payload) = $dbh->selectrow_array( "SELECT payload FROM `$table` WHERE id = ?", undef, $id );
-    return 0 unless defined $payload;
-    my $data = $json->decode($payload);
-    delete @$data{@PERSONAL_KEYS};
+    my ( $found, $payload ) = $dbh->selectrow_array( "SELECT id, payload FROM `$table` WHERE id = ?", undef, $id );
+    return 0 unless defined $found;
+    if ( defined $payload ) {
+        my $data = $json->decode($payload);
+        delete @$data{ @PERSONAL_KEYS, 'message' };
+        $payload = $json->encode($data);
+    }
     $dbh->do( "UPDATE `$table` SET payload = ?, end_user = NULL, anonymised_on = NOW() WHERE id = ? AND anonymised_on IS NULL",
-        undef, $json->encode($data), $id );
+        undef, $payload, $id );
     return 1;
+}
+
+=head2 anonymise_for_request
+
+  my $count = $store->anonymise_for_request($request);
+
+L</anonymise> for every row of the Koha::ILL::Supply::Request: the rows linked to it
+(a request listed under two sigils has two) and the unlinked ones whose C<lf_number>
+is its C<external_id> (see L</find_for_request>). Returns the number of rows.
+
+=cut
+
+sub anonymise_for_request {
+    my ( $self, $request ) = @_;
+    my $ids = C4::Context->dbh->selectcol_arrayref(
+        'SELECT id FROM `' . $self->_table . '` WHERE ill_supply_request_id = ? OR (ill_supply_request_id IS NULL AND lf_number = ?)',
+        undef, $request->id, $request->external_id
+    );
+    $self->anonymise($_) for @$ids;
+    return scalar @$ids;
+}
+
+=head2 anonymised_for_request
+
+  if ( $store->anonymised_for_request($ill_supply_request_id) ) { ... }
+
+True when any row linked to the request has been anonymised.
+
+=cut
+
+sub anonymised_for_request {
+    my ( $self, $request_id ) = @_;
+    my ($n) = C4::Context->dbh->selectrow_array(
+        'SELECT COUNT(*) FROM `' . $self->_table . '` WHERE ill_supply_request_id = ? AND anonymised_on IS NOT NULL',
+        undef, $request_id
+    );
+    return $n ? 1 : 0;
 }
 
 1;

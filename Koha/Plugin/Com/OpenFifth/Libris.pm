@@ -1815,6 +1815,35 @@ sub status_graph {
     };
 }
 
+=head2 @ANON_ATTRIBUTES
+
+The ILL request attributes that hold personal data of the end user. C<close> blanks
+them, and so does C<Close> of the supply driver for a migrated request.
+
+=cut
+
+our @ANON_ATTRIBUTES = qw(
+    end_user_library_card
+    end_user_address
+    end_user_approved_by
+    end_user_city
+    end_user_email
+    end_user_first_name
+    end_user_institution
+    end_user_institution_delivery
+    end_user_institution_phone
+    end_user_last_name
+    end_user_library_card
+    end_user_mobile
+    end_user_phone
+    end_user_user_id
+    end_user_zip_code
+    enduser_id
+    libris_enduser_request_id
+    user
+    user_id
+);
+
 sub close {
 
     my ( $self, $params ) = @_;
@@ -1917,29 +1946,7 @@ sub close {
         });
         $comment->store();
 
-        # Ill request attributes that should be anonymized
-        my @anon_fields = qw(
-            end_user_library_card
-            end_user_address
-            end_user_approved_by
-            end_user_city
-            end_user_email
-            end_user_first_name
-            end_user_institution
-            end_user_institution_delivery
-            end_user_institution_phone
-            end_user_last_name
-            end_user_library_card
-            end_user_mobile
-            end_user_phone
-            end_user_user_id
-            end_user_zip_code
-            enduser_id
-            libris_enduser_request_id
-            user
-            user_id
-        );
-        foreach my $field ( @anon_fields ) {
+        foreach my $field ( @ANON_ATTRIBUTES ) {
             if ( $request->extended_attributes->find({ 'type' => $field }) ) {
                 $request->extended_attributes->find({ 'type' => $field })->update({ 'value' => '' });
             }

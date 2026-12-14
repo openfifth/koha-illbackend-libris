@@ -28,6 +28,11 @@ use Koha::ILL::Supply::Event;
 use Koha::ILL::Supply::Partner;
 use Koha::ILL::Supply::Partners;
 use Koha::ILL::Supply::Requests;
+use Koha::ILL::Supply::Status;
+use Koha::ILL::Requests;
+use Koha::Items;
+use C4::Biblio qw( DelBiblio );
+use C4::Context;
 use Koha::Logger;
 use Try::Tiny;
 
@@ -294,7 +299,10 @@ C<AVBEST> sets C<pending_action> to C<cancel>; C<EJAVB> and C<MAK> clear it.
 
 C<biblio_id> is the record of the request; without it a C<bib_id> that is not a
 C<BIB> placeholder is looked up. Returns C<[]>, writing nothing, for a request the plugin
-has anonymised. Dies on a request that cannot be used (an unknown status, no
+has anonymised: the row for the sigil and C<lf_number>, any row of the request
+it belongs to (it may be listed under several sigils), or a request whose
+C<driver_status> is C<AVSL> (closed; its rows are anonymised again if any came back).
+Dies on a request that cannot be used (an unknown status, no
 C<lf_number>, no lending library, a library that cannot be resolved); the message
 names the request by sigil and C<lf_number> only. The caller isolates such failures.
 
@@ -324,6 +332,14 @@ sub events_for_request {
     my $request = $partner
         ? Koha::ILL::Supply::Requests->search( { driver => 'Libris', ill_supply_partner_id => $partner->id, external_id => "$lf" } )->next
         : undef;
+
+    # A closed request stays closed: no row of it is written again, under any sigil. AVSL is
+    # ours alone (translate_status never returns it), so it marks a closed request even when
+    # no row says so; a row that has come back (a racing poll, a reinstalled table) is cleaned.
+    if ( $request && ( ( $request->driver_status // '' ) eq 'AVSL' || $store->anonymised_for_request( $request->id ) ) ) {
+        $store->anonymise_for_request($request);
+        return [];
+    }
 
     my $biblio_id = $args->{biblio_id};
     my $bib_id    = $data->{bib_id};
@@ -565,8 +581,8 @@ C<loan_completed>) change nothing at Libris: they are logged and acknowledged. A
 other action returns 0.
 
 C<Respond> (C<response_id> 1 to 9, an optional C<added_response> text and
-C<may_reserve>) is sent the same way, see L</_send_respond>. C<Close> is not
-implemented yet and returns 0.
+C<may_reserve>) is sent the same way, see L</_send_respond>. C<Close> calls Libris
+not at all, see L</_close>.
 
 A later C<die> (here or in the core) rolls back the local state of the action,
 C<set_last_modified> included, while Libris has already changed. That is safe:
@@ -581,11 +597,13 @@ sub send_update {
     return 0 unless defined $action;
 
     if ( $LIFECYCLE{$action} ) {
-        Koha::Logger->get->info( "Libris supply: $action noted for request " . $request->id );
+        my $row = $self->store->find_for_request($request);
+        Koha::Logger->get->info( "Libris supply: $action noted for " . ( $row ? "$row->{sigil}/$row->{lf_number}" : 'request ' . $request->external_id ) );
         return 1;
     }
     return $self->_send_read($request)                                  if $action eq 'Read';
     return $self->_send_respond( $request, $event->{payload} || {} ) if $action eq 'Respond';
+    return $self->_close($request)                                    if $action eq 'Close';
     return 0;
 }
 
@@ -593,7 +611,7 @@ sub _send_read {
     my ( $self, $request ) = @_;
     require Koha::Plugin::Com::OpenFifth::Libris;
 
-    my $row = $self->store->find_for_request($request) or die 'no Libris data for request ' . $request->id . "\n";
+    my $row = $self->store->find_for_request($request) or die 'no Libris data for request ' . $request->external_id . "\n";
     my $answer = try {
         $self->client->update( $row->{sigil}, $request->external_id, 'read', {} );
     } catch {
@@ -626,7 +644,7 @@ sub _send_respond {
     my $response_id = $p->{response_id};
     die "Respond needs a response_id from 1 to 9\n" unless defined $response_id && !ref $response_id && $response_id =~ /^[1-9]$/;
 
-    my $row = $self->store->find_for_request($request) or die 'no Libris data for request ' . $request->id . "\n";
+    my $row = $self->store->find_for_request($request) or die 'no Libris data for request ' . $request->external_id . "\n";
     my $answer = try {
         $self->client->update(
             $row->{sigil}, $request->external_id,
@@ -657,6 +675,105 @@ sub _send_respond {
     return 1;
 }
 
+=head2 _close
+
+  $driver->_close($request);
+
+What C<Close> does, in this order; any failure dies so the action rolls back:
+
+=over
+
+=item 1. the C<AnonymousPatron> system preference must be set
+
+=item 2. for a migrated request (its store row has a C<legacy_illrequest_id>) with a
+C<biblio_id>: the stub items (item type C<ill_itemtype>) are retyped, set not for
+loan, stripped of the barcode and deleted, and the record is deleted when at least
+one stub item went and no other item is left on it (a C<DelBiblio> error dies); then,
+if the legacy ILL request still exists, its patron becomes the anonymous patron and
+its end-user attributes are blanked: those of
+C<@Koha::Plugin::Com::OpenFifth::Libris::ANON_ATTRIBUTES>, every C<end_user_*>
+attribute and the free-text C<message>. A request that is not migrated keeps its
+record and items, which belong to the catalogue.
+
+=item 3. every store row of the request (one for each sigil that lists it) is
+anonymised, see L<Koha::Plugin::Com::OpenFifth::Libris::Supply::Store/anonymise>: end
+user data and the free-text C<message> go, the rest of the payload stays
+
+=item 4. the native status becomes C<AVSL>. The request becomes C<completed> when
+that is a legal move from its status, otherwise (C<accepted>, C<conditional>)
+C<cancelled>; C<completed>, C<unfilled> and C<cancelled> keep their status. Dies when
+the request does not end with C<AVSL>, so nothing above is kept.
+
+=back
+
+The driver writes no core request attributes. Nothing here logs payload or end-user
+values; messages name the request by sigil and C<lf_number>.
+
+=cut
+
+sub _close {
+    my ( $self, $request ) = @_;
+    require Koha::Plugin::Com::OpenFifth::Libris;
+
+    my $anon = C4::Context->preference('AnonymousPatron');
+    die "The AnonymousPatron system preference must be set to close a request\n" unless $anon;
+
+    my $row = $self->store->find_for_request($request) or die 'no Libris data for request ' . $request->external_id . "\n";
+    my $who = "Libris $row->{sigil}/$row->{lf_number}";
+
+    if ( $row->{legacy_illrequest_id} ) {
+        $self->_remove_stub_record( $request, $who ) if $request->biblio_id;
+        if ( my $legacy = Koha::ILL::Requests->find( $row->{legacy_illrequest_id} ) ) {
+            $legacy->borrowernumber($anon)->store;
+            no warnings 'once';    ## no critic (ProhibitNoWarnings) the plugin is required above
+            my %personal = map { $_ => 1 } @Koha::Plugin::Com::OpenFifth::Libris::ANON_ATTRIBUTES, 'message';
+            foreach my $attribute ( $legacy->extended_attributes->as_list ) {
+                next unless $personal{ $attribute->type } || $attribute->type =~ /^end_user_/;
+                $attribute->update( { value => '' } );
+            }
+        }
+    }
+
+    $self->store->anonymise_for_request($request);
+
+    my $status = $request->status;
+    my $target =
+          Koha::ILL::Supply::Status->can_transition( $status, 'completed' ) ? 'completed'
+        : Koha::ILL::Supply::Status->can_transition( $status, 'cancelled' ) ? 'cancelled'
+        :                                                                      undef;
+    my $result = $self->_apply_native_status( $request, 'AVSL', { status => $target, pending_action => undef } );
+    die "$who: the request did not end up closed\n" unless ( $result->driver_status // '' ) eq 'AVSL';
+    return 1;
+}
+
+# The items of the stub record that are ILL items are retired and deleted, the record
+# goes when at least one of them went and nothing else is on it. The same rules as the
+# legacy close, which did not guard against a record without items.
+sub _remove_stub_record {
+    my ( $self, $request, $who ) = @_;
+    my $config    = $self->config;
+    my $biblio_id = $request->biblio_id;
+    my ( $stubs, $others ) = ( 0, 0 );
+    my $items = Koha::Items->search( { biblionumber => $biblio_id } );
+    while ( my $item = $items->next ) {
+        if ( $item->itype eq ( $config->{ill_itemtype} // '' ) ) {
+            $item->itype( $config->{ill_closed_itemtype} );
+            $item->notforloan(1);
+            $item->barcode(undef);
+            $item->store;
+            $item->delete;
+            $stubs++;
+        } else {
+            $others++;
+        }
+    }
+    if ( $stubs && !$others ) {
+        my $error = C4::Biblio::DelBiblio($biblio_id);
+        die "$who: could not delete record $biblio_id: $error\n" if $error;
+    }
+    return;
+}
+
 # Hands a status_changed event for the request to the core, the same path a remote
 # change takes. Dies when the core does not return the request. When the request
 # does not end up with the status asked for (the core ignores what it cannot
@@ -680,7 +797,7 @@ sub _apply_native_status {
     $result->discard_changes;
     if ( ( $result->driver_status // '' ) ne $code ) {
         my $row = $self->store->find_for_request($request);
-        Koha::Logger->get->warn( 'Libris supply: status ' . $code . ' was not applied to ' . ( $row ? "$row->{sigil}/$row->{lf_number}" : 'request ' . $request->id ) );
+        Koha::Logger->get->warn( 'Libris supply: status ' . $code . ' was not applied to ' . ( $row ? "$row->{sigil}/$row->{lf_number}" : 'request ' . $request->external_id ) );
     }
     return $result;
 }
