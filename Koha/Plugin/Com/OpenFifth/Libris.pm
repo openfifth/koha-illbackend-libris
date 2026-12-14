@@ -34,6 +34,7 @@ use Koha::Notice::Templates;
 use List::Util qw( uniq );
 use Koha::Patron::Categories;
 use Koha::Plugin::Com::OpenFifth::Libris::Supply::Client;
+use Koha::Plugin::Com::OpenFifth::Libris::Supply::Store;
 
 use C4::Biblio qw( AddBiblio ModBiblio DelBiblio );
 use C4::Context;
@@ -183,20 +184,38 @@ sub new {
 
 =cut
 
-sub uninstall { return 1; }
+sub uninstall {
+    my ($self) = @_;
+    $self->_supply_store->uninstall;
+    return 1;
+}
 
 sub install {
     my ( $self, $args ) = @_;
     warn "Libris ILL backend: $_\n" for @{ $self->environment_warnings };
+    return 0 unless $self->_supply_framework_available;
+    $self->_supply_store->install;
     return 1;
 }
 
 sub upgrade {
     my ( $self, $args ) = @_;
     warn "Libris ILL backend: $_\n" for @{ $self->environment_warnings };
+    return 0 unless $self->_supply_framework_available;
+    $self->_supply_store->install;
     my $dt = dt_from_string();
     $self->store_data( { last_upgraded => $dt->ymd('-') . ' ' . $dt->hms(':') } );
     return 1;
+}
+
+sub _supply_store {
+    my ($self) = @_;
+    return Koha::Plugin::Com::OpenFifth::Libris::Supply::Store->new( { plugin => $self } );
+}
+
+# 1 when this Koha has the ILL supply drivers (Koha 27.05, or Bugs 44444/44483)
+sub _supply_framework_available {
+    return eval { require Koha::ILL::Supply::Driver; 1 } ? 1 : 0;
 }
 
 =head3 configure
@@ -697,6 +716,9 @@ old Base.pm backend, its koha-conf setting, and the bm_librisill plugin.
 sub environment_warnings {
     my ($self) = @_;
     my @warnings;
+
+    push @warnings, "This Koha has no ILL supply drivers (needs Koha 27.05): requests to us cannot be handled."
+        unless $self->_supply_framework_available;
 
     my $ill = C4::Context->config('interlibrary_loans');
     my $dir = ref $ill eq 'HASH' ? $ill->{backend_directory} : undef;
