@@ -16,7 +16,11 @@ use Test::More;
 use Test::Exception;
 use Test::MockModule;
 
+use t::lib::TestBuilder;
+use t::lib::Mocks;
 use Koha::Database;
+use Koha::ILL::Requests;
+use Koha::ILL::Request::Attribute;
 use Koha::ILL::Supply;
 use Koha::ILL::Supply::Partners;
 use Koha::ILL::Supply::Requests;
@@ -31,7 +35,8 @@ supply_framework_or_skip();
 # CREATE TABLE commits implicitly, so it happens before the transaction starts
 ensure_supply_tables();
 
-my $schema = Koha::Database->new->schema;
+my $schema  = Koha::Database->new->schema;
+my $builder = t::lib::TestBuilder->new;
 $schema->storage->txn_begin;
 
 my @ALL = qw( recent incoming may_reserve notfullfilled delivered );
@@ -247,6 +252,82 @@ subtest 'the newer snapshot of a request wins' => sub {
     is_deeply( [ map { $_->type } @$events ], [ 'received', 'status_changed' ], 'received, then moved on' );
     is( $events->[-1]->payload->{driver_status}, 'LAST', 'the newer snapshot (LAST) is emitted' );
     is( scalar @$events, 2, 'once' );
+    unregister_supply_driver();
+};
+
+subtest 'a request closed in 1.x is not brought back' => sub {
+    plan tests => 18;
+    my $config = libris_config();
+    my $driver = supply_driver();
+    Koha::ILL::Supply::Requests->search( { driver => 'Libris' } )->delete;
+    my $table = plugin()->get_qualified_table_name('libris_requests');
+    $schema->storage->dbh->do("DELETE FROM `$table`");
+    my $rows = sub { return scalar $schema->storage->dbh->selectrow_array( "SELECT COUNT(*) FROM `$table` WHERE lf_number = ?", undef, "$_[0]" ) };
+
+    my $anon = $builder->build_object( { class => 'Koha::Patrons' } );
+    t::lib::Mocks::mock_preference( 'AnonymousPatron', $anon->borrowernumber );
+    my $legacy = sub {
+        my ( $orderid, $status, $patron ) = @_;
+        my $row = $builder->build_object(
+            {
+                class => 'Koha::ILL::Requests',
+                value => { backend => 'Libris', status => $status, orderid => $orderid, borrowernumber => ( $patron // $builder->build_object( { class => 'Koha::Patrons' } ) )->borrowernumber }
+            }
+        );
+        Koha::ILL::Request::Attribute->new( { illrequest_id => $row->id, type => $_->[0], value => $_->[1] } )->store
+            for [ orderid => $orderid ], [ end_user_last_name => '' ], [ end_user_library_card => '' ], [ end_user_email => '' ], [ user_id => '' ];
+        return $row;
+    };
+    $legacy->( '9160', 'OUT_AVSL' );                # closed and anonymised in 1.x
+    $legacy->( '9161', 'OUT_MIGRATED', $anon );     # migrated as closed: the anonymous patron owns it
+    $legacy->( '9162', 'OUT_MIGRATED' );            # migrated and open, its supply request was lost
+    $legacy->( '9163', 'IN_AVSL' );                 # not a request to us: no say here
+
+    my $listed = sub {
+        my ( $lf, $library ) = @_;
+        my $data = fixture('delivered')->{ill_requests}[0];
+        @$data{qw( lf_number request_id )} = ( $lf, "Tst-$lf" );
+        $data->{receiving_library} = { name => 'Testbib', library_code => $library };
+        return $data;
+    };
+    my ( $mock, $calls ) = mock_client(
+        {
+            get => sub {
+                my ( $self, $sigil, $fragment ) = @_;
+                return fixture('library_Zzz') if $fragment =~ m{^libraries/};
+                return { count => 5, ill_requests => [ $listed->( 9160, 'Qqq' ), $listed->( 9161, 'Qqq' ), $listed->( 9162, 'Zzz' ), $listed->( 9163, 'Zzz' ), $listed->( 9164, 'Zzz' ) ] }
+                    if $fragment =~ m{/delivered$};
+                return { count => 0, ill_requests => [] };
+            },
+        }
+    );
+    like( join( '', map { $_ // '' } %{ $listed->( 9160, 'Qqq' )->{end_user} || {} }, $listed->( 9160, 'Qqq' )->{user_id} // '' ), qr/Testsson|TESTCARD1/, 'precondition: Libris still sends the end user' );
+
+    @logged = ();
+    my $events = $driver->poll( { partner => undef } );
+    my %emitted;
+    $emitted{ $_->payload->{external_id} }++ for @$events;
+    for my $lf ( 9160, 9161 ) {
+        ok( !$emitted{$lf}, "$lf: no event" );
+        is( $rows->($lf), 0, "$lf: no row in the plugin table" );
+    }
+    ok( $emitted{$_}, "$_: still emitted" ) for 9162, 9163, 9164;
+    is( Koha::ILL::Supply::Partners->search( { driver => 'Libris', external_id => 'Qqq' } )->count, 0, 'no partner for the library of the closed requests' );
+    is( ( scalar grep { $_->[0] eq 'get' && $_->[2] =~ m{^libraries/Qqq|Qqq} } @$calls ), 0, '... and it is not looked up' );
+    my @info = grep { $_->[0] eq 'info' && $_->[1] =~ /closed/ } @logged;
+    is( scalar @info, 2, 'each one is logged at info' );
+    like( $info[0][1], qr{Tst/9160}, '... by sigil and lf_number' );
+    unlike( join( "\n", map { join ' ', grep { defined && !ref } @$_ } @logged ), qr/Testsson|TESTCARD1|example\.org|testkey/, '... without end-user data or key' );
+
+    my $result = Koha::ILL::Supply->poll_all( { driver => 'Libris' } );
+    is_deeply( $result->{failed}, [], 'through the core: nothing failed' );
+    is( request_of(9160), undef, '9160: no supply request' );
+    is( request_of(9161), undef, '9161: no supply request' );
+    ok( request_of(9164), 'an order without a closed legacy request becomes a supply request' );
+    unlike(
+        join( "\n", map { join ' ', map { $_ // '' } @$_ } @{ $schema->storage->dbh->selectall_arrayref("SELECT payload, end_user FROM `$table` WHERE lf_number IN ('9160','9161')") } ),
+        qr/Testsson|TESTCARD1|example\.org/, 'nothing personal was written for the closed requests'
+    );
     unregister_supply_driver();
 };
 

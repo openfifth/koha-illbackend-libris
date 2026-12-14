@@ -302,6 +302,11 @@ C<BIB> placeholder is looked up. Returns C<[]>, writing nothing, for a request t
 has anonymised: the row for the sigil and C<lf_number>, any row of the request
 it belongs to (it may be listed under several sigils), or a request whose
 C<driver_status> is C<AVSL> (closed; its rows are anonymised again if any came back).
+The same holds, with a line in the log at info (sigil and C<lf_number>), for an order
+that has no Koha request and that the legacy backend closed: an ILL request of backend
+C<Libris> with that C<orderid> whose status is C<OUT_AVSL>, or C<OUT_MIGRATED> when it
+belongs to the anonymous patron. Libris goes on listing such an order (C<recent>,
+C<delivered>) after 1.x closed and anonymised it; no partner is created for it either.
 Dies on a request that cannot be used (an unknown status, no
 C<lf_number>, no lending library, a library that cannot be resolved); the message
 names the request by sigil and C<lf_number> only. The caller isolates such failures.
@@ -338,6 +343,13 @@ sub events_for_request {
     # no row says so; a row that has come back (a racing poll, a reinstalled table) is cleaned.
     if ( $request && ( ( $request->driver_status // '' ) eq 'AVSL' || $store->anonymised_for_request( $request->id ) ) ) {
         $store->anonymise_for_request($request);
+        return [];
+    }
+
+    # A request that was closed before it ever became a supply request stays closed too:
+    # Libris goes on listing it, and a fresh request would store the end user again.
+    if ( !$request && $self->_closed_in_legacy($lf) ) {
+        Koha::Logger->get->info("Libris supply: $sigil/$lf was closed as an ILL request and is left alone");
         return [];
     }
 
@@ -386,6 +398,18 @@ sub events_for_request {
     push @events, Koha::ILL::Supply::Event->new( { %event, type => 'status_changed', payload => \%payload } );
 
     return \@events;
+}
+
+# True when the legacy backend holds a closed copy of the order: an ILL request of backend
+# Libris with this orderid that is OUT_AVSL (closed, and anonymised, by 1.x), or that is
+# OUT_MIGRATED and belongs to the anonymous patron (the migration or Close anonymised it; an
+# open request is never migrated for that patron).
+sub _closed_in_legacy {
+    my ( $self, $lf ) = @_;
+    my @closed = ( { status => 'OUT_AVSL' } );
+    my $anon = C4::Context->preference('AnonymousPatron');
+    push @closed, { status => 'OUT_MIGRATED', borrowernumber => $anon } if $anon;
+    return Koha::ILL::Requests->search( { backend => 'Libris', orderid => "$lf", -or => \@closed } )->count ? 1 : 0;
 }
 
 =head2 poll_modes
