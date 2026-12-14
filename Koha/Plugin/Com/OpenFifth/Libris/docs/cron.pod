@@ -5,7 +5,9 @@
 =head1 CRONJOBS
 
 The Libris ILL backend relies on background jobs to gather data from Libris and
-update statuses. The work is done by four I<processors> (classes under
+update statuses. Requests other libraries make to us are not fetched by these processors but by the
+supply poll, see L</Requests to us: the supply poll>. The work for the requests we
+place is done by four I<processors> (classes under
 F<Koha/Plugin/Com/OpenFifth/Libris/Processor/>), which can be run in two ways:
 with Koha's plugin cron job, or one by one with a script. Use one or the other
 for the same job, not both. If you use the crontab lines of the second way, set
@@ -20,7 +22,9 @@ processors again.
 =item * B<Import> - fetches requests from Libris for every configured sigil
 and creates or updates the Koha requests (with record, item and hold). Options:
 C<mode> (C<outgoing> by default, also C<recent>, C<incoming>, C<may_reserve>,
-C<notfullfilled>, C<delivered>), C<sigil>, C<start_date>, C<end_date>.
+C<notfullfilled>, C<delivered>), C<sigil>, C<start_date>, C<end_date>. Only the
+requests we placed are imported: requests to us that a mode lists are skipped here
+(the verbose output counts them) and are left to the supply poll.
 
 =item * B<Refresh> - fetches fresh data for the requests we are already tracking
 (those that can still change at the Libris end; all with C<all=1>). Options:
@@ -57,7 +61,8 @@ enough, here every three minutes:
 
 (The path of C<plugins_nightly.pl> depends on how Koha is installed, it is in
 C<misc/cronjobs> in the source tree.) Each run does, in order: B<Import> in mode C<outgoing>
-(if C<cron_modes> contains it, default) for every sigil, then B<Refresh>, then B<CircStatus>. A step that fails is logged, and the
+(if C<cron_modes> contains it, default) for every sigil, then B<Refresh>, then B<CircStatus>.
+It no longer fetches requests to us: that is the supply poll's job. A step that fails is logged, and the
 next one still runs. A new run is skipped if the previous one has not finished.
 The hook prints nothing when all is well, so cron only sends mail when
 something goes wrong. B<Reminders> is not part of it, so add it once a day:
@@ -85,6 +90,31 @@ Options for a processor are given with C<-o key=value>. Add C<-v> or C<--debug>
 and redirect the output to a file when you want a log. Each processor has a lock,
 so a run does not start while the previous run of the same processor is still
 going.
+
+=head2 Requests to us: the supply poll
+
+Requests other libraries make to us are fetched by Koha's supply poll, not by
+C<plugins_nightly.pl> or by the processors above (see F<docs/supply.pod>). It needs
+Koha 27.05 or later. Add one line to the crontab, here every five minutes:
+
+ */5 * * * * root /usr/sbin/koha-shell -c "perl /usr/share/koha/bin/cronjobs/ill_supply_poll.pl --driver Libris --confirm" <instance>
+
+(C<ill_supply_poll.pl> is in C<misc/cronjobs> in the Koha source tree.) One run polls
+every configured sigil, and every Libris mode named in C<cron_modes> except
+C<outgoing>, or all of C<recent>, C<incoming>, C<may_reserve>, C<notfullfilled> and
+C<delivered> when none is named. Without C<--confirm> the script is a dry run: it
+polls and reports how many events there would be. No supply requests or events are
+stored, but the poll itself still runs for real: the plugin's own table (which
+holds the requests, with the end user's data) and new partners and their patrons
+may still be created. Nothing is sent to Libris. Add C<-v> to see the number of
+events processed. A request that could not be processed is
+listed on standard error and the exit status is 1, so cron mails it; the next run
+tries it again. The poll only reads from Libris.
+
+B<Do not let runs overlap.> The script takes no lock: a run that starts while the
+previous one is still going can handle the same request twice. Use an interval
+longer than a run takes, or wrap the line in C<flock> (for example
+C<flock -n /var/lock/ill_supply_poll.lock ...>).
 
 =head2 The old scripts
 

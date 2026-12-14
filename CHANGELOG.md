@@ -12,6 +12,17 @@ along with the comparison links — do not edit the heading or the links by hand
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Requests other libraries make to us (Libris utlån, `OUT_`) are now handled by a Koha ILL supply driver and need Koha 27.05 or later. They are no longer ILL requests: they are listed under Supply requests, no record, item or hold is created for them, and Import no longer creates ILL requests for them. Local reports and filters on `illrequests.status LIKE 'OUT_%'` stop seeing new requests to us.
+- A new cron line is needed to fetch them: `misc/cronjobs/ill_supply_poll.pl --driver Libris --confirm` (a dry run without `--confirm`: no supply requests or events are stored, but the plugin's own table and new partners and patrons may still be created; nothing is sent to Libris. The script takes no lock, so do not let runs overlap). `plugins_nightly.pl` no longer fetches requests to us; `cron_modes` now names the modes of the supply poll, and `outgoing` the nightly import of our own requests.
+- Open `OUT_` requests are moved to supply requests when the plugin is upgraded (the old ILL request is kept with the status `OUT_MIGRATED`; closed history is not moved), or with `tools/migrate_supply.pl`. A new install does not migrate. Add `OUT_MIGRATED` to `ILLHiddenRequestStatuses` if you hide closed requests. See `docs/migration.pod`.
+- Reading and answering a request to us from the ILL request page is gone, replaced by the supply actions Läst, Svara and Avsluta. Avsluta is local and irreversible, and removes the end user's personal data (`docs/supply.pod`). There is no answer to a cancellation yet, and nothing is circulated: Levererad is an answer, not a checkout.
+
+### Added
+
+- The Libris supply driver (`Supply::Driver`), its documentation page `docs/supply.pod`, and `tools/migrate_supply.pl` (dry run by default, `--confirm`, `-v`).
+
 ## [1.0.1] - 2026-12-23
 
 ### Added
