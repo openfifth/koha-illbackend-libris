@@ -91,6 +91,19 @@ like( $r->{message}, qr/500/, '... with the status line' );
 is( $r->{stage}, 'error', '... at stage error' );
 $outcome = HTTP::Response->new( 200, 'OK' );
 
+# --- requests to us are refused: they are supply requests
+{
+    my ($to_us) = make_request('OUT_UTEL');
+    @updates = ();
+    foreach my $call ( [ set_status_read => {} ], [ respond => { stage => 'response', response_id => 2 } ] ) {
+        my ( $method, $other ) = @$call;
+        my $res = $plugin->$method( { request => $to_us, other => $other } );
+        is( $res->{error}, 1, "$method refuses a request to us" );
+        is( $res->{message}, 'Requests to us are handled under Supply requests', '... saying where they are handled' );
+    }
+    is_deeply( \@updates, [], '... and does not talk to Libris' );
+}
+
 # --- respond
 $r = $plugin->respond( { request => $req, other => {} } );
 is( $r->{stage}, 'form', 'respond shows the form first' );
