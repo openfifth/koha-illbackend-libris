@@ -39,6 +39,6 @@ ok( -f path($plugin_dir)->child($pm_path), 'pm_path in package.json points at th
 is( $plugin->{metadata}->{name}, 'Libris', 'The name is the backend name that requests are stored under' );
 is( $plugin->{metadata}->{license}, 'GPL-3.0-or-later', 'Plugin declares its licence in metadata' );
 like( $plugin->{metadata}->{description}, qr/GPL-3\.0-or-later/, 'Licence is visible in the description shown in Koha' );
-ok( $plugin->{metadata}->{minimum_version} ge '25.11', 'Koha 25.11 or newer is required' );
+ok( $plugin->{metadata}->{minimum_version} ge '27.05', 'Koha 27.05 or newer is required' );
 
 $schema->storage->txn_rollback;

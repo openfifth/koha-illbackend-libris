@@ -4,7 +4,7 @@
 
 =head1 CONFIGURATION
 
-How to configure the Libris ILL backend plugin (Koha 25.11 and newer): the
+How to configure the Libris ILL backend plugin (Koha 27.05 and newer): the
 plugin's configuration page, the Koha system preferences it relies on, notices,
 and some tips for the OPAC.
 

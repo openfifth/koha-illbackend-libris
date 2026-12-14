@@ -50,7 +50,7 @@ on. `README.md`, `CHANGELOG.md` and this file are Markdown. Check POD with `podc
 `plugin-backend`, while the plugin is on that branch), on version tags, and twice a month:
 
 1. **Lint** - `perl -c` on every module and script, and `podchecker` on the POD.
-2. **Unit tests** - starts KTD with plugins on Koha 25.11, installs the plugin, runs
+2. **Unit tests** - starts KTD with plugins on Koha main, installs the plugin, runs
    `prove -r t/` with JUnit output, and publishes the results.
 3. **Coverage** - runs the tests again under `Devel::Cover`, adds a summary to
    the run, uploads the HTML report as an artifact, and fails if the total is below

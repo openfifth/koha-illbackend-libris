@@ -2,7 +2,7 @@
 
 A Koha ILL backend for [Libris ILL](https://iller.libris.kb.se/librisfjarrlan/api/doc), the interlibrary loan system used by Swedish libraries, installed as a Koha plugin.
 
-**Requires Koha 25.11 or newer, and Koha 27.05 or newer to handle the requests other libraries make to you.** The older backend (Koha 22.11 to 24.11), which is copied into the Koha tree and configured through a YAML file, is on the `master` branch.
+**Requires Koha 27.05 or newer.** The 1.x line, which supports Koha 25.11 to 26.11, is on the `1.x` branch (see the 1.x branch). The older backend (Koha 22.11 to 24.11), which is copied into the Koha tree and configured through a YAML file, is on the `master` branch.
 
 The plugin has two parts. The ILL backend handles the requests your library places in Libris (borrowing). The supply driver handles the requests other libraries make to you (lending): they are supply requests in Koha's ILL supply framework (Koha 27.05 or later), fetched by `misc/cronjobs/ill_supply_poll.pl --driver Libris --confirm` and answered under Supply requests. See `supply.pod`, and `migration.pod` for moving from 1.x.
 

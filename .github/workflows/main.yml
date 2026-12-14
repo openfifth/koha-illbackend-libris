@@ -6,20 +6,24 @@ on:
     branches:
       - main
       - plugin-backend
+      - supply-driver
     tags:
       - 'v*.*.*'
   pull_request:
     branches:
       - main
       - plugin-backend
+      - supply-driver
   schedule:
     - cron: "0 6 1,15 * *"
 
 env:
   # The oldest Koha the plugin supports; the .kpz declares it
-  MINIMUM_KOHA_VERSION: "25.11"
+  MINIMUM_KOHA_VERSION: "27.05"
   # The build fails if the total code coverage (average of the coverage criteria) drops below this.
-  # Coverage is measured on the 25.11 (LTS) run only.
+  # Coverage is measured on the main run only.
+  # NOTE: the supply tests skip themselves until Koha main contains the supply framework (core Bugs
+  # 44444, 44445 and 44483 at the time of writing), so coverage can be below the minimum until then.
   COVERAGE_MIN: "75"
 
 jobs:
@@ -65,9 +69,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # main, stable and oldstable follow Koha's releases (as in the plugin template). 25.11 is
-        # the oldest supported version (an LTS) and stays in the list when it is no longer oldstable.
-        koha-version: [main, stable, oldstable, "25.11"]
+        # 2.0 needs the supply framework, which only Koha main will have (27.05). The 1.x line, on the
+        # 1.x branch, keeps the older versions. The supply tests skip until main contains the framework.
+        koha-version: [main]
 
     steps:
       - name: Checkout plugin code
@@ -185,7 +189,7 @@ jobs:
           check_name: "Test Results (Koha ${{ env.KOHA_BRANCH }})"
 
       - name: Code coverage
-        if: matrix.koha-version == '25.11'
+        if: matrix.koha-version == 'main'
         run: |
           export KTD_HOME=$(pwd)/../koha-testing-docker
           ktd --name libris --shell --run "
@@ -210,7 +214,7 @@ jobs:
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
-        if: always() && matrix.koha-version == '25.11'
+        if: always() && matrix.koha-version == 'main'
         with:
           name: coverage
           path: |

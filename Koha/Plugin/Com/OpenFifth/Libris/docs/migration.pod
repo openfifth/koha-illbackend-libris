@@ -111,7 +111,7 @@ of these as long as they are present.
 
 =over 4
 
-=item 1. Install the plugin and enable it (Koha 25.11 or newer).
+=item 1. Install the plugin and enable it (Koha 27.05 or newer).
 
 =item 2. Open the plugin's configuration page and press "Import legacy backend
 configuration". This reads the YAML file named in koha-conf.xml and saves it as
