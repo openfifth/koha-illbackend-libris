@@ -110,11 +110,13 @@ sub process_requests {
     # record or item behind without its request, so each one is its own transaction
     my $schema = Koha::Database->new->schema;
     my @errors;
-    my $total = 0;
+    my $total     = 0;
+    my $to_supply = 0;
     foreach my $req ( @{ $data->{'ill_requests'} || [] } ) {
         $total++;
         my $ok = eval {
-            $schema->txn_do( sub { $self->_process_request( $ill_config, $req, $opts ) } );
+            my $result = $schema->txn_do( sub { $self->_process_request( $ill_config, $req, $opts ) } );
+            $to_supply++ if defined $result && $result eq 'supply';
             1;
         };
         next if $ok;
@@ -123,6 +125,7 @@ sub process_requests {
         warn "Libris order $order could not be saved: $error\n";
         push @errors, "order $order: $error";
     }
+    say "$to_supply request(s) to us skipped: handled by the supply driver" if $verbose && $to_supply;
     die scalar(@errors) . " of $total requests could not be saved:\n" . join( "\n", @errors ) . "\n" if @errors;
 
     return;
@@ -136,10 +139,11 @@ sub _process_request {
     my $verbose = $opts->{verbose};
     my $debug   = $opts->{debug};
 
-    # If this request is marked with a "local" status we skip to the next request
+    # If this request is marked with a "local" status we skip to the next request. OUT_MIGRATED is a request
+    # that is a supply request now: the poll owns it and this import must not touch the legacy copy
     if ( Koha::ILL::Requests->find( { orderid => $req->{'lf_number'} } ) ) {
         my $old_stat = Koha::ILL::Requests->find( { orderid => $req->{'lf_number'} } )->status;
-        return if ( $old_stat && ( $old_stat eq 'IN_UTL' || $old_stat eq 'IN_RET' || $old_stat eq 'IN_AVSL' || $old_stat eq 'OUT_AVSL' ) );
+        return if ( $old_stat && ( $old_stat eq 'IN_UTL' || $old_stat eq 'IN_RET' || $old_stat eq 'IN_AVSL' || $old_stat eq 'OUT_AVSL' || $old_stat eq 'OUT_MIGRATED' ) );
     }
 
     return unless $req->{'request_id'};
@@ -228,32 +232,9 @@ sub _process_request {
 
     } else {
 
-## Utlån (incoming requests) - Others are requesting things from us, so we should have a record for it
+## Utlån (requests to us): handled by the supply driver, not imported as ILL requests here
 
-        # Do we have a record identifier?
-        if ( $req->{'bib_id'} && $req->{'bib_id'} ne '' ) {
-            if ( $req->{'bib_id'} =~ m/^BIB/i ) {
-
-                # We only have a made up biblio identifier (starting with BIB), so we use the dummy record
-                $biblionumber = $ill_config->{'unknown_biblio'};
-            } else {
-
-                # Look for an actual bib record based on bib_id and MARC field 001
-                $biblionumber = Koha::Plugin::Com::OpenFifth::Libris::recordid2biblionumber( $req->{'bib_id'} );
-            }
-        }
-
-        # The loan was requested by another library, so we save or update data (from Libris) about the receiving library
-        say "Looking for library_code=" . $receiving_library->{'library_code'} if $verbose;
-        $borrower = Koha::Plugin::Com::OpenFifth::Libris::upsert_receiving_library(
-            $ill_config,
-            $receiving_library->{'library_code'}
-        );
-        say "Found borrowernumber=" . $borrower->borrowernumber if $verbose;
-
-        # Set the prefix
-        $status = 'OUT_';
-
+        return 'supply';
     }
 
     # Translate from the literal status to a code

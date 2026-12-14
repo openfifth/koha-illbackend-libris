@@ -4,7 +4,7 @@
 
 =head1 CONFIGURATION
 
-How to configure the Libris ILL backend plugin (Koha 25.11 and newer): the
+How to configure the Libris ILL backend plugin (Koha 27.05 and newer): the
 plugin's configuration page, the Koha system preferences it relies on, notices,
 and some tips for the OPAC.
 
@@ -19,7 +19,8 @@ anonymises it, which Koha can not do without this preference.
 
 =item * B<ILLHiddenRequestStatuses> - statuses separated with C<|> that are
 hidden from the default list on the ILL page. Libraries with many requests will
-want to hide the closed ones: C<IN_AVSL|OUT_AVSL>. See L</Statuses> for the codes.
+want to hide the closed ones, and the requests to us that were moved to supply
+requests: C<IN_AVSL|OUT_AVSL|OUT_MIGRATED>. See L</Statuses> for the codes.
 
 =item * B<ILLOpacbackends> - the backends patrons can use in the OPAC, separated
 with C<|>. Libris does not let patrons place requests (see L</Tips and tricks>).
@@ -96,10 +97,12 @@ Yes: the home and holding branch of the items are the B<ILL branch>. No
 (default): the library of the patron (C<borrowers.branchcode>).
 
 =item * B<Partner library category> (C<partner_code>) - the patron category that
-lending libraries are added to when they are fetched from Libris.
+libraries are added to when they are fetched from Libris: the lending libraries of
+the requests we place and the requesting libraries, the supply partners, of the
+requests to us.
 
-=item * B<Update library data> (C<update_library_data>) - lending libraries are
-saved as patrons the first time they are seen. Yes: their data is updated when it
+=item * B<Update library data> (C<update_library_data>) - lending libraries and
+supply partners are saved as patrons the first time they are seen. Yes: their data is updated when it
 is fetched again. No (default): it is not.
 
 =item * B<Record ID limit> (C<recordid_limit>) - a safeguard. If an import fails
@@ -212,9 +215,13 @@ preselected and the description is empty.
 processors from your own crontab lines, so that C<plugins_nightly.pl> does not
 run them a second time. Default No: the hook runs.
 
-=item * B<Modes fetched by the cron hook> (C<cron_modes>) - comma separated
-Libris modes the hook imports for every sigil (C<recent>, C<incoming>,
-C<may_reserve>, C<notfullfilled>, C<delivered>, C<outgoing>). Default C<outgoing>.
+=item * B<Modes fetched by the cron hook> (C<cron_modes>) - the Libris modes
+(C<outgoing>, C<recent>, C<incoming>, C<may_reserve>, C<notfullfilled>, C<delivered>)
+to fetch. C<outgoing> is the nightly import of our own requests, done by the cron
+hook. All the other modes are for requests to us and are read by the supply poll
+(F<docs/supply.pod>): the poll uses the modes named here without C<outgoing>, or
+all five of them when none of them is named. The default is C<outgoing> alone, so
+the supply poll reads all five modes.
 
 =back
 
@@ -233,9 +240,12 @@ server. Leave it empty in production.
 =head2 Statuses
 
 The statuses of the backend are described in F<docs/flow.pod>. The codes, for
-B<ILLHiddenRequestStatuses> and for reports, are:
+B<ILLHiddenRequestStatuses> and for reports, are the following. The C<OUT_>
+statuses are only found on ILL requests the 1.x backend made: requests to us are now
+supply requests with the statuses in F<docs/supply.pod>, and C<OUT_MIGRATED> marks
+the ILL request that was kept when an open request was moved.
 
- Requests we placed (Inlån)            Requests we received (Utlån)
+ Requests we placed (Inlån)            Requests we received (Utlån, 1.x)
  IN_UTEL ..... Uteliggande             OUT_UTEL ..... Uteliggande
  IN_REM ...... Remitterad              OUT_LAST ..... Läst
  IN_LAST ..... Läst                    OUT_LEV ...... Levererad
@@ -245,9 +255,10 @@ B<ILLHiddenRequestStatuses> and for reports, are:
                                        OUT_RES ...... Reservation
                                        OUT_MAK ...... Makulerad
                                        OUT_AVBEST ... Avbeställd
-                                       OUT_EJAVB .... Ej avbeställd
+                                       OUT_EJAVB .... Ej avbeställd!
                                        OUT_REM ...... Remitterad
                                        OUT_AVSL ..... Avslutad
+                                       OUT_MIGRATED . Flyttad till Supply requests
  IN_LEV ...... Levererad
  IN_NEG ...... Negativt svar
  IN_MAK ...... Makulerad

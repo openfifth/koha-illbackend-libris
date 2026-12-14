@@ -1,0 +1,217 @@
+=pod
+
+=encoding UTF8
+
+=head1 SUPPLY REQUESTS
+
+Requests other libraries make to us (Libris "utlån") are handled by the plugin's
+B<supply driver>, not by the ILL backend. This page describes what that means for
+staff and for the person running the system. It needs Koha 27.05 or later, which has
+the ILL supply framework; on an older Koha the plugin still works for the requests we
+place, but requests to us are not handled at all.
+
+=head2 What moved
+
+Up to version 1.x, a request to us became an ILL request with an C<OUT_> status,
+with a record, an item and a patron for the requesting library, and was answered
+from the ILL request page. From version 2.0 such a request is a B<supply request>:
+
+=over 4
+
+=item * It is listed under Supply requests, not in the ILL request list, and the
+steps staff take on it are the supply actions below.
+
+=item * Nothing is created in the catalogue (no record, no item, no hold) and the
+Import processor creates no ILL request for it. Import still reads the requests we
+placed (mode C<outgoing>) as before; it only skips requests to us, and counts them
+in its verbose output.
+
+=item * Local reports on the ILL requests that look at C<illrequests.status LIKE
+'OUT_%'> no longer see new requests to us. Requests that were open when the plugin
+was upgraded are moved, see F<docs/migration.pod>.
+
+=item * Partners are the B<requesting libraries>. A partner is created
+automatically the first time a library asks us for something: Libris is asked for
+the library's data and the library becomes a patron, in the B<Partner library
+category> (C<partner_code>) and updated as B<Update library data>
+(C<update_library_data>) says, see F<docs/config.pod>. Nothing has to be set up by
+hand, and the sigils and API keys come only from the plugin's configuration.
+
+=back
+
+=head2 How requests arrive
+
+The poll of the supply framework fetches the requests, see F<docs/cron.pod>: one
+poll for every configured sigil, and for every Libris mode in C<cron_modes> (without
+C<outgoing>; all of C<recent>, C<incoming>, C<may_reserve>, C<notfullfilled> and
+C<delivered> when none is named). A request that several modes list is handled
+once. The poll only reads from Libris, it never changes anything there. A dry run of
+the cron script (F<docs/cron.pod>) stores nothing in Koha: the script rolls back
+everything, including the plugin's own table and new partners and patrons. A request or
+a mode that fails is logged (with the sigil and order number, never the API key or
+anything about the end user) and skipped; the others go on. When every mode of every
+sigil fails (Libris is down, or no API key is accepted) the poll as a whole is
+reported as failed. A request that is
+already up to date causes nothing, and one whose processing failed is tried again by
+the next poll. A request that was closed as an ILL request in version 1.x is left
+alone, even while Libris still lists it.
+
+=head2 Statuses
+
+The plugin keeps the Libris status of every request (its "driver status", shown
+with the Swedish name) and moves the status of the supply framework with it:
+
+ Libris status          Supply request status   Note
+ ---------------------  ----------------------  ------------------------------
+ UTEL   Uteliggande     requested
+ REM    Remitterad      requested
+ LAST   Läst            requested
+ RES    Reservation     requested
+ KANRES Kan reserveras  conditional
+ RESAD  Reserverad      accepted
+ LEV    Levererad       shipped
+ NEG    Negativt svar   unfilled
+ MAK    Makulerad       cancelled               clears the pending action
+ AVBEST Avbeställd      (not changed)           sets the pending action "cancel"
+ EJAVB  Ej avbeställd!  (not changed)           clears the pending action
+ AVSL   Avslutad        see Closing a request   set by Close only
+
+Avbeställd, Ej avbeställd! and Avslutad are only recorded; they do not change the
+status of the request. B<Avbeställd> (the requesting library cancelled) marks the
+request as having a pending cancellation. B<Ej avbeställd!> and B<Makulerad> clear it.
+A new request starts as Uteliggande (UTEL) or Remitterad (REM), as Libris reports it,
+and is then brought to the status Libris reports.
+
+=head2 Actions
+
+Three actions can be taken on a request. Which ones are offered depends on its
+Libris status:
+
+ Libris status                  Läst   Svara   Avsluta
+ -----------------------------  -----  ------  --------
+ UTEL, REM                      yes    yes     yes
+ LAST, RES, KANRES                     yes     yes
+ LEV, RESAD, NEG, MAK                          yes
+ AVBEST, EJAVB                                 yes
+ AVSL (closed)                  nothing
+
+A request whose status the plugin does not know is offered nothing. Avsluta is
+offered from every other status until the request is closed, as it was in version
+1.x: the end user's personal data can always be removed, also from a request that
+was never answered or that the requesting library cancelled. Closing a request that
+is still waiting for an answer does not answer it: answer first (Svara) if the
+requesting library should hear from us.
+
+=over 4
+
+=item * B<Läst> (Read) - tells Libris the request has been read. The status becomes
+the one Libris answers with, Läst (C<LAST>) when it says none. If Libris can not be
+reached, or refuses, the action fails with an error and nothing changes here; it can
+be tried again.
+
+=item * B<Svara> (Respond) - answers the requesting library. The answer is a number
+from 1 to 9, as defined by Libris, with an optional comment (Kommentar) and the
+box B<Kan reserveras> (may reserve):
+
+=over 4
+
+=item 1 - Utlånad (on loan)
+
+=item 2 - Förkommen (missing)
+
+=item 3 - Utlånas ej (not for loan)
+
+=item 4 - Finns ej (does not exist), which Libris reports as "Negativt svar"
+
+=item 5 - F n ej tillgänglig (currently unavailable)
+
+=item 6 - Ej anländ (not arrived)
+
+=item 7 - Reserverad för er (reserved for you)
+
+=item 8 - Övrigt (other)
+
+=item 9 - Levererad (delivered)
+
+=back
+
+There is no mapping from the answer to a status. The status that follows is the one
+Libris reports back after the answer, for example Negativt svar after "Finns ej", or
+Levererad after "Levererad". Libris moves a request on to the next library in line
+after some answers. If the status in the answer is not one the plugin knows, the
+status is left as it is and a warning is logged. An answer without a number from 1 to
+9 is refused before anything is sent.
+
+=item * B<Avsluta> (Close) - closes the request, see the next section.
+
+=back
+
+=head2 Closing a request
+
+B<Avsluta is local and can not be undone. Libris is not told>: the request is
+simply finished on our side, and personal data is removed. It
+needs the B<AnonymousPatron> preference, as every closing does; without it the action
+fails and nothing is changed. Closing does this, and if any step fails none of it is
+kept:
+
+=over 4
+
+=item * the end user is removed from the plugin's copy of the request: the
+end-user block and the other personal fields Libris sent, and the free-text message
+that came with the request (it may name the end user). The rest of what Libris sent
+(title, author and so on) stays. The same is done to every copy the plugin holds of
+the request, since a request can be listed under more than one sigil.
+
+=item * for a request that was moved from version 1.x (a B<migrated> request): the
+ILL request that was kept is anonymised too. Its patron becomes the anonymous patron,
+and its attributes about the end user (every C<end_user_*> attribute, and the other
+personal attributes of the backend, and the free-text message) are blanked. The
+temporary items the old backend made are deleted, and the record with them if
+nothing else is on it. A request that was never migrated keeps any catalogue
+record it points to: nothing in the catalogue is touched.
+
+=item * the Libris status becomes B<Avslutad> (C<AVSL>), always. The status of the
+supply request becomes B<completed> where its life cycle allows it (a request that
+was shipped: B<Levererad>). A request that was not supplied can not be completed, so
+it becomes B<cancelled>: one in the status requested (B<Uteliggande>, B<Remitterad>,
+B<Läst>, B<Reservation>, B<Avbeställd>, B<Ej avbeställd!>), accepted
+(B<Reserverad>) or conditional (B<Kan reserveras>). A request that already was
+completed, unfilled or cancelled keeps that status. Any pending cancellation is
+cleared.
+
+=back
+
+A closed request is never opened again: the poll does not bring back the end user's
+data or change the status, even if Libris still lists the request, and it is not
+offered any action.
+
+=head2 What is not done in 2.0
+
+=over 4
+
+=item * B<Nothing is circulated.> Levererad is an answer to the requesting
+library, not a checkout. The plugin creates no hold, item or loan for a request to
+us. Handling the item at the desk is left to staff, outside the supply request.
+Holds and circulation for supply requests may come in a later version.
+
+=item * B<There is no answer to a cancellation.> The plugin records that the
+requesting library has cancelled (Avbeställd), but does not send an answer to it,
+and has no action for Libris's cancellation answer. Such a request can only be
+closed (Avsluta).
+
+=item * What Libris means exactly by Reservation (C<RES>), Avbeställd (C<AVBEST>) and
+Ej avbeställd! (C<EJAVB>) has not been confirmed against Libris. The plugin takes them
+as the table above says; check your own requests when you meet them.
+
+=back
+
+=head2 Privacy
+
+The plugin keeps a copy of each request to us in its own table. The end user of a
+request (the name and other personal data Libris sends, and the free-text message)
+is kept apart from the rest so that Close can remove it. The plugin never writes
+personal data, API keys or the contents of a request to the log: a request is named
+by its sigil and order number only. Errors shown to staff or logged have the API
+keys removed.
+
+=cut

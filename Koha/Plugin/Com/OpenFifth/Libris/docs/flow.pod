@@ -18,10 +18,10 @@ for requests other libraries have made to us (we lend).
 =over 4
 
 =item * B<Import> - the Import processor fetches requests from the Libris API
-for every sigil, and creates or updates the Koha requests. For a request we
-placed it also creates a record, an item and a hold for the patron. Which
-requests it fetches is decided by the mode (C<outgoing>, C<recent>, ...), see
-F<docs/cron.pod>.
+for every sigil, and creates or updates the Koha requests we placed. It also
+creates a record, an item and a hold for the patron. It reads only mode
+C<outgoing> in the nightly hook, see F<docs/cron.pod>; requests to us are not
+imported as ILL requests but fetched by the supply poll, see F<docs/supply.pod>.
 
 =item * B<Refresh> - the Refresh processor fetches fresh data for the requests
 we already have, so that changes made at the Libris end show up.
@@ -80,58 +80,16 @@ example when Libris answers "Negativt svar".
 "Ankomstregistrera" and "Avsluta" are the two steps staff always take; the rest
 follows from Libris and from circulation.
 
-=head2 Requests we received: lending (OUT_)
+=head2 Requests we received: lending
 
- OUT_UTEL / OUT_REM  =>  OUT_LAST  =>  respond  =>  OUT_LEV / OUT_KANRES / OUT_RESAD / OUT_NEG  =>  OUT_AVSL
-
-=over 4
-
-=item 1. B<Uteliggande / Remitterad> (C<OUT_UTEL>, C<OUT_REM>) - another library has
-asked us for something, or a request has been sent on to us. Import fetches it;
-it needs to be read.
-
-=item 2. B<Läst> (C<OUT_LAST>) - staff mark it as read ("Läst"), which tells Libris.
-
-=item 3. B<Respond> - staff answer the requesting library. The answers are those
-defined by Libris:
-
-=over 4
-
-=item 1 - Utlånad (on loan)
-
-=item 2 - Förkommen (missing)
-
-=item 3 - Utlånas ej (not for loan)
-
-=item 4 - Finns ej (does not exist), which Libris reports as "Negativt svar"
-
-=item 5 - F n ej tillgänglig (currently unavailable)
-
-=item 6 - Ej anländ (not arrived)
-
-=item 7 - Reserverad för er (reserved for you)
-
-=item 8 - Övrigt (other)
-
-=item 9 - Levererad (delivered)
-
-=back
-
-The status that results is the one Libris reports back, for example C<OUT_NEG>
-for "Finns ej", C<OUT_LEV> for "Levererad" and C<OUT_RESAD> for a reservation.
-Libris moves a request on to the next library in line after a response, or sets
-"Negativt svar" if there is none. Others a request to us can get from Libris, which
-are updated by Import and Refresh, are "Reservation" (C<OUT_RES>), "Makulerad"
-(C<OUT_MAK>, a cancellation was accepted), "Avbeställd" (C<OUT_AVBEST>, a request that
-had been read was cancelled) and "Ej avbeställd" (C<OUT_EJAVB>, a cancellation
-was refused).
-
-=item 4. B<Avslutad> (C<OUT_AVSL>) - when the request is done, staff close it
-("Avsluta") from any of these statuses. It is closed like a borrowed one: the
-request is anonymised and the record and item Koha made for it are removed (see the B<Closing requests>
-settings).
-
-=back
+Requests other libraries make to us are no longer ILL requests with an C<OUT_>
+status. They are supply requests, handled by the plugin's supply driver: they are
+fetched by the supply poll, shown under Supply requests, and read, answered and
+closed with the supply actions there. See F<docs/supply.pod> for the statuses, the
+actions and what closing does. The C<OUT_> statuses remain only for ILL requests the
+old backend created: those still open when the plugin was upgraded were moved to
+supply requests and are marked C<OUT_MIGRATED> (see F<docs/migration.pod>), and
+older closed ones (C<OUT_AVSL>) stay as history.
 
 =head2 What runs by itself
 
@@ -141,9 +99,10 @@ settings).
               also done at once by the circulation hook
  Reminders    reminder letters for items that have arrived and not been fetched
 
-See F<docs/cron.pod>. Everything else - arrival, reading, answering, closing -
-is done by staff in the ILL module. Marking a request as read and answering one
-are sent to Libris; if Libris can not be reached the action fails with an error
-and can be tried again.
+See F<docs/cron.pod>. Requests to us are fetched by the supply poll
+(F<docs/supply.pod>). Everything else - arrival and closing of requests we
+placed - is done by staff in the ILL module; reading, answering and closing
+requests to us is done under Supply requests. Actions that are sent to Libris
+fail with an error if Libris can not be reached, and can be tried again.
 
 =cut

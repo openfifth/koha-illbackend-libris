@@ -34,6 +34,8 @@ foreach my $file (qw( configure.tt docs.tt )) {
     cmp_ok( $ends, '>=', $wrappers, "$file: every WRAPPER is closed" );
 }
 
+like( path("$dir/configure.tt")->slurp_utf8, qr/\[% IF supply_migration %\].*\[% supply_migration \| html %\]/s, 'configure.tt shows the last supply migration, escaped' );
+
 # Every output in the include templates is escaped (they show data from Libris)
 foreach my $file ( glob("$dir/intra-includes/*.inc"), glob("$dir/opac-includes/*.inc") ) {
     my $tt = path($file)->slurp_utf8;

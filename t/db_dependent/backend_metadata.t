@@ -34,7 +34,7 @@ is_deeply(
     'The backend-wide processors are registered'
 );
 is( $plugin->capabilities('anything'), 0, 'No optional capabilities' );
-ok( $plugin->get_metadata->{minimum_version} ge '25.11', 'Koha 25.11 is the minimum version' );
+ok( $plugin->get_metadata->{minimum_version} ge '27.05', 'Koha 27.05 is the minimum version' );
 
 my $request = $builder->build_object( { class => 'Koha::ILL::Requests', value => { backend => 'Libris' } } );
 my %attr    = (

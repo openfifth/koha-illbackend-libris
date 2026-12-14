@@ -52,7 +52,7 @@ sub view {
 # --- The pages
 my @pages = $plugin->docs_pages;
 is_deeply(
-    [ map { $_->{name} } @pages ], [qw( config cron migration flow reports )],
+    [ map { $_->{name} } @pages ], [qw( config cron migration flow supply reports )],
     'The pages are listed, in reading order'
 );
 ok( !( grep { !length( $_->{title} ) || !length( $_->{summary} ) } @pages ), 'Each has a title and a summary' );
@@ -69,7 +69,7 @@ ok(
 );
 is( $template_file,          'docs.tt', 'The viewer uses its template' );
 is( $html,                   'html',    'The page is output' );
-is( scalar @{ $p->{pages} }, 5,         'The index lists every page' );
+is( scalar @{ $p->{pages} }, 6,         'The index lists every page' );
 ok( !$p->{current} && !$p->{doc_html} && !$p->{error}, '... and shows no page and no error' );
 
 # --- Each page renders
@@ -98,6 +98,10 @@ is(
     'Non-ASCII text is kept (as entities in the HTML)'
 );
 like( $plugin->render_doc('cron'), qr/<pre>/, 'Preformatted examples are kept' );
+my ($supply) = grep { $_->{name} eq 'supply' } @pages;
+ok( $supply && length( $supply->{title} ) && length( $supply->{summary} ), 'The supply page is listed with a title and a summary' );
+like( $plugin->render_doc('supply'), qr/Avsluta/, 'The supply page documents the actions' );
+like( $plugin->render_doc('cron'), qr/ill_supply_poll\.pl --driver Libris --confirm/, 'The cron page has the supply poll line' );
 like(
     $config,
     qr{href="/cgi-bin/koha/plugins/run\.pl\?class=Koha::Plugin::Com::OpenFifth::Libris&amp;method=tool&amp;page=cron"},

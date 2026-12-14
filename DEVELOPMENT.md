@@ -32,7 +32,8 @@ run `misc/devel/install_plugins.pl` once, since Koha caches them.
 Set `libris_api_url` on the configuration page to a local HTTP server that
 answers the Libris ILL API (`/illrequests/<sigil>/outgoing`, `/illrequests/<sigil>/<id>`,
 `/libraries/<sigil>/<code>`), and run `process_ill_backend_wide_processors.pl`
-(see `Koha/Plugin/Com/OpenFifth/Libris/docs/cron.pod`). Use the container IP rather than the `*.kohadev.home` name
+(see `Koha/Plugin/Com/OpenFifth/Libris/docs/cron.pod`). `dev/fake_libris.pl` is such a server, serving
+`t/fixtures/libris/` (`perl dev/fake_libris.pl daemon -l http://127.0.0.1:3999`). Use the container IP rather than the `*.kohadev.home` name
 in a browser, set `SessionRestrictionByIP` to 0 and `ILLModule` to 1.
 
 ## Documentation
@@ -50,7 +51,7 @@ on. `README.md`, `CHANGELOG.md` and this file are Markdown. Check POD with `podc
 `plugin-backend`, while the plugin is on that branch), on version tags, and twice a month:
 
 1. **Lint** - `perl -c` on every module and script, and `podchecker` on the POD.
-2. **Unit tests** - starts KTD with plugins on Koha 25.11, installs the plugin, runs
+2. **Unit tests** - starts KTD with plugins on Koha main, installs the plugin, runs
    `prove -r t/` with JUnit output, and publishes the results.
 3. **Coverage** - runs the tests again under `Devel::Cover`, adds a summary to
    the run, uploads the HTML report as an artifact, and fails if the total is below

@@ -33,6 +33,8 @@ use Koha::Libraries;
 use Koha::Notice::Templates;
 use List::Util qw( uniq );
 use Koha::Patron::Categories;
+use Koha::Plugin::Com::OpenFifth::Libris::Supply::Client;
+use Koha::Plugin::Com::OpenFifth::Libris::Supply::Store;
 
 use C4::Biblio qw( AddBiblio ModBiblio DelBiblio );
 use C4::Context;
@@ -60,7 +62,7 @@ use Koha::ILL::Requests;
 use utf8;
 require Koha::SearchEngine::Search;
 
-our $VERSION = '1.0.0';
+our $VERSION         = '2.0.0';
 
 # Settings that are too structured for a simple form field; edited as JSON
 our @ADVANCED_KEYS = qw( subfields_for_942 reminders );
@@ -72,8 +74,8 @@ our $metadata = {
     name            => 'Libris',
     author          => 'Open Fifth',
     date_authored   => '2017-01-01',
-    date_updated    => '2026-12-01',
-    minimum_version => '25.11.00.000',
+    date_updated    => '2026-12-14',
+    minimum_version => '27.05.00.000',
     maximum_version => undef,
     version         => $VERSION,
     # Koha's plugin management screen only renders some fields, not 'license', so the licence is
@@ -178,24 +180,135 @@ sub new {
 
 =head3 upgrade
 
+Does nothing (returns 0, with a warning) on a Koha without the ILL supply drivers.
+Otherwise it creates the supply tables, then moves the open requests to us into the
+supply framework (L<Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate>), and warns
+one summary line without personal data:
+
+  Libris ILL backend: migrated N requests to supply requests, skipped N, errors N
+
+C<migrated> counts the requests that were migrated or linked to an existing supply request
+(C<migrated>, C<linked>, C<linked_closed>); C<skipped> are the ones that need an operator,
+for example while C<AnonymousPatron> is not set; C<errors> failed and were left as they were.
+When something was skipped or failed the line ends with C<; run tools/migrate_supply.pl -v
+for details>. The counts and the time are kept in the plugin data (C<last_supply_migration>,
+shown on the configuration page). It runs on every upgrade and is idempotent. A failing
+migration only warns (a line with "migration") and logs a safe reason (never the text of the
+error); the upgrade still succeeds and F<tools/migrate_supply.pl> can be run again.
+
+The migration is skipped when the environment variable C<LIBRIS_SKIP_UPGRADE_MIGRATION> is
+set: F<tools/migrate_supply.pl> sets it, because Koha runs C<upgrade> from the plugin's
+constructor when a newer version was installed, and the tool must not migrate before the
+operator said C<--confirm>. Upgrading the plugin through the tool therefore does not
+auto-migrate: the operator runs the tool.
+
+The migration runs once however the upgrade is started. Koha builds the plugin again while
+the migration runs (each event asks for the drivers, which constructs every enabled plugin)
+and the new version is not recorded yet: such a nested C<upgrade> returns 1 and does nothing
+(C<$MIGRATING>). Across processes (every Plack worker runs the upgrade when it first builds
+the plugin) a MySQL user lock (C<GET_LOCK>, waited for one second) lets one of them migrate;
+the others upgrade without migrating and without a summary line, and log that at info.
+
+C<install> does not migrate. A fresh install on a site that still has requests of the 1.x
+backend needs F<tools/migrate_supply.pl --confirm> once.
+
 =head3 uninstall
 
 =cut
 
-sub uninstall { return 1; }
+sub uninstall {
+    my ($self) = @_;
+    $self->_supply_store->uninstall;
+    return 1;
+}
 
 sub install {
     my ( $self, $args ) = @_;
     warn "Libris ILL backend: $_\n" for @{ $self->environment_warnings };
+    return 0 unless $self->_supply_framework_available;
+    $self->_supply_store->install;
     return 1;
 }
 
+# True while an upgrade of this process runs. The migration makes Koha build the plugin
+# again (process_event asks the registry for the drivers, which constructs every enabled
+# plugin), and the version is not recorded until the upgrade returns.
+our $MIGRATING = 0;
+
 sub upgrade {
     my ( $self, $args ) = @_;
+    return 1 if $MIGRATING;
+    local $MIGRATING = 1;
     warn "Libris ILL backend: $_\n" for @{ $self->environment_warnings };
+    return 0 unless $self->_supply_framework_available;
+    $self->_supply_store->install;
+    $self->_migrate_to_supply unless $ENV{LIBRIS_SKIP_UPGRADE_MIGRATION};
     my $dt = dt_from_string();
     $self->store_data( { last_upgraded => $dt->ymd('-') . ' ' . $dt->hms(':') } );
     return 1;
+}
+
+# Moves the open requests to us into the supply framework (see Supply::Migrate), warns one
+# summary line without personal data and keeps the counts as last_supply_migration. A failure
+# only warns and logs a safe reason: the tool migrate_supply.pl can be run again, and so can the upgrade.
+sub _migrate_to_supply {
+    my ($self) = @_;
+
+    # One process at a time: every Plack worker that starts on the new version runs the upgrade.
+    my $dbh  = C4::Context->dbh;
+    my $lock = _migration_lock_name();
+    my ($locked) = eval { $dbh->selectrow_array( 'SELECT GET_LOCK(?, 1)', undef, $lock ) };
+    unless ($locked) {
+        eval { Koha::Logger->get( { interface => 'intranet' } )->info('Libris migration on upgrade: another process is migrating, nothing done here') };
+        return;
+    }
+
+    my $ok = eval {
+        require Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate;
+        my $report = Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate->new( { plugin => $self } )->run( { dry_run => 0 } );
+        my %n;
+        $n{ $_->{result} }++ for @$report;
+        my $migrated = ( $n{migrated} // 0 ) + ( $n{linked} // 0 ) + ( $n{linked_closed} // 0 );
+        my ( $skipped, $errors ) = ( $n{skipped} // 0, $n{error} // 0 );
+        warn sprintf( "Libris ILL backend: migrated %d requests to supply requests, skipped %d, errors %d%s\n",
+            $migrated, $skipped, $errors, $skipped || $errors ? '; run tools/migrate_supply.pl -v for details' : '' );
+        my $dt = dt_from_string();
+        $self->store_data(
+            {
+                last_supply_migration => sprintf( '%s %s: migrated %d, skipped %d, errors %d',
+                    $dt->ymd('-'), $dt->hms(':'), $migrated, $skipped, $errors )
+            }
+        );
+        1;
+    };
+    unless ($ok) {
+        my $error  = $@;
+        my $reason = eval {
+            require Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver;
+            my $driver = Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver->new( { plugin => $self } );
+            Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate::_safe_error( $driver, $error );
+        } // 'error';
+        eval { Koha::Logger->get( { interface => 'intranet' } )->error("Libris migration on upgrade failed: $reason") };
+        warn "Libris ILL backend: the migration to supply requests failed, run tools/migrate_supply.pl -v to retry\n";
+    }
+    eval { $dbh->selectrow_array( 'SELECT RELEASE_LOCK(?)', undef, $lock ) };
+    return;
+}
+
+# The name of the MySQL user lock (GET_LOCK) that keeps two processes from migrating at the
+# same time. User locks are server-wide, so the name carries the database.
+sub _migration_lock_name {
+    return substr( 'libris_supply_migration.' . ( C4::Context->config('database') // '' ), 0, 64 );
+}
+
+sub _supply_store {
+    my ($self) = @_;
+    return Koha::Plugin::Com::OpenFifth::Libris::Supply::Store->new( { plugin => $self } );
+}
+
+# 1 when this Koha has the ILL supply drivers (Koha 27.05, or Bugs 44444/44483)
+sub _supply_framework_available {
+    return eval { require Koha::ILL::Supply::Driver; 1 } ? 1 : 0;
 }
 
 =head3 configure
@@ -268,6 +381,7 @@ sub configure {
         messages    => \@messages,
         errors      => \@errors,
         warnings    => $self->environment_warnings,
+        supply_migration => scalar $self->retrieve_data('last_supply_migration'),
         itemtypes   => scalar Koha::ItemTypes->search( {}, { order_by => 'itemtype' } ),
         branches    => scalar Koha::Libraries->search( {}, { order_by => 'branchcode' } ),
         categories  => scalar Koha::Patron::Categories->search( {}, { order_by => 'categorycode' } ),
@@ -291,6 +405,7 @@ our @DOC_PAGES = (
     [ cron       => 'Cronjobs',      'cron.pod',       'Running the import, refresh, circulation sync and reminders.' ],
     [ migration  => 'Migration',     'migration.pod',  'Moving from the old backend or from bm_librisill.' ],
     [ flow       => 'Workflow',      'flow.pod',       'The Libris ILL workflow and how it maps to statuses.' ],
+    [ supply     => 'Supply requests', 'supply.pod',   'Requests to us as supply requests: statuses, actions, closing and what is not done.' ],
     [ reports    => 'Reports',       'reports.pod',    'Reports to save in the Reports module.' ],
 );
 
@@ -401,7 +516,7 @@ sub config_fields {
         { name => 'recordid_limit',        type => 'int', default => 100,      label => 'Record ID limit',             help => 'Die if more than this many copies of a record already exist (default 100).' },
         { name => 'date_due_period',       type => 'choice',   label => 'Due date source',             help => 'Which Libris loan period becomes the due date.', options => [ 'due_date_guar', 'due_date_max' ] },
         { name => 'disable_cron_hook',     type => 'bool', default => 0,     section => 'cron', label => 'Disable the plugin cron hook', help => 'Yes if you run the processors from your own crontab lines (process_ill_backend_wide_processors.pl), so plugins_nightly.pl does not run them a second time. Default: No (the hook runs).' },
-        { name => 'cron_modes',            type => 'list', default => ['outgoing'],     section => 'cron', label => 'Modes fetched by the cron hook', help => 'Comma separated Libris modes (recent, incoming, may_reserve, notfullfilled, delivered, outgoing) that the hook imports for every sigil. Default: outgoing.' },
+        { name => 'cron_modes',            type => 'list', default => ['outgoing'],     section => 'cron', label => 'Modes fetched by the cron hook', help => 'outgoing is the nightly import of our own requests. The supply poll reads the other modes (recent, incoming, may_reserve, notfullfilled, delivered) for requests to us: those named here, or all five when none is.' },
         { name => 'libris_api_url',        type => 'text',     label => 'Libris API URL (optional)',   help => 'Override the Libris ILL API base URL, e.g. for testing.' },
     ];
 }
@@ -697,6 +812,9 @@ sub environment_warnings {
     my ($self) = @_;
     my @warnings;
 
+    push @warnings, "This Koha has no ILL supply drivers (needs Koha 27.05): requests to us cannot be handled."
+        unless $self->_supply_framework_available;
+
     my $ill = C4::Context->config('interlibrary_loans');
     my $dir = ref $ill eq 'HASH' ? $ill->{backend_directory} : undef;
     if ( $dir && -e "$dir/Libris/Base.pm" ) {
@@ -727,6 +845,22 @@ sub environment_warnings {
         }
     }
     return \@warnings;
+}
+
+=head3 ill_supply_driver
+
+Hook for the C<ill_supply_driver> plugin category (Koha 27.05, or Bugs
+44444/44483): returns the Libris supply driver, or nothing when this Koha has no
+supply drivers. Cheap on purpose, the registry calls it often: the driver does
+not load the configuration until it needs it.
+
+=cut
+
+sub ill_supply_driver {
+    my ($self) = @_;
+    return unless _supply_framework_available();
+    require Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver;
+    return Koha::Plugin::Com::OpenFifth::Libris::Supply::Driver->new( { plugin => $self } );
 }
 
 =head3 ill_backend
@@ -927,11 +1061,8 @@ mistaken for "no such request".
 
 sub fetch_request {
     my ( $config, $sigil, $orderid ) = @_;
-    my $key = $config->{libraries}{$sigil}{libris_key} or return;
-    my %c = ( %$config, libris_sigil => $sigil, libris_key => $key );
-    my $data = get_data( \%c, "illrequests/__sigil__/$orderid" );
-    return unless $data->{count};
-    return $data->{ill_requests}->[0];
+    return unless $config->{libraries}{$sigil}{libris_key};
+    return Koha::Plugin::Com::OpenFifth::Libris::Supply::Client->new( { config => $config } )->request( $sigil, $orderid );
 }
 
 =head2 Migration from bm_librisill
@@ -1203,8 +1334,8 @@ sub after_circ_action {
 Hook run by Koha's C<plugins_nightly.pl>. Despite the name it runs as often as
 the crontab says: C<plugins_nightly.pl -m name=Libris> runs only this plugin.
 It runs the processors that keep requests in step with Libris, in this order:
-C<Import> once for every mode in C<cron_modes> (default C<outgoing>) for every
-configured sigil, then C<Refresh>, then C<CircStatus>. A failing step is logged
+C<Import> in mode C<outgoing> (our own requests) for every configured sigil, if
+C<cron_modes> contains it (default), then C<Refresh>, then C<CircStatus>. A failing step is logged
 and does not stop the next. C<Reminders> is left out because it should run once
 a day; run it with C<process_ill_backend_wide_processors.pl --processor Reminders>.
 
@@ -1241,7 +1372,7 @@ sub cronjob_nightly {
         warn "Libris ILL backend: not configured, nothing to do\n";
         return;
     }
-    my @modes = @{ $config->{cron_modes} || ['outgoing'] };
+    my @modes = grep { $_ eq 'outgoing' } @{ $config->{cron_modes} || ['outgoing'] };
 
     my @processors = @{ ( $self->new_ill_backend( {} ) )->{backend_wide_processors} };
     my %processor  = map { $_->{name} => $_ } @processors;
@@ -1388,6 +1519,7 @@ complete status code.
 sub translate_status {
 
     my ( $raw_status ) = @_;
+    return undef unless defined $raw_status;    # explicit undef: also right in list context
     my %map = (
         'Kan reserveras' => 'KANRES', # Can be reserved
         'Reservation'    => 'RES',    # Requesting library has requested a reservation
@@ -1484,7 +1616,7 @@ sub status_graph {
             ui_method_name => 'Uteliggande',                   # UI name of method leading
                                                            # to this status
             method         => 'requestitem',                    # method to this status
-            next_actions   => [ 'OUT_LAST', 'OUT_AVSL' ], # buttons to add to all
+            next_actions   => [ 'OUT_AVSL' ], # buttons to add to all
                                                            # requests with this status
             ui_method_icon => 'fa-send-o',                   # UI Style class
         },
@@ -1506,8 +1638,17 @@ sub status_graph {
             name           => 'Utlån Remitterad',
             ui_method_name => 'Remitterad',
             method         => 'requestitem',
-            next_actions   => [ 'OUT_LAST', 'OUT_AVSL' ],
+            next_actions   => [ 'OUT_AVSL' ],
             ui_method_icon => 'fa-send-o',
+        },
+        OUT_MIGRATED => {
+            prev_actions   => [ ],
+            id             => 'OUT_MIGRATED',
+            name           => 'Utlån Flyttad till Supply requests',
+            ui_method_name => 0,
+            method         => 0,
+            next_actions   => [ ],
+            ui_method_icon => '',
         },
         OUT_AVSL => {
             prev_actions => [ ],
@@ -1778,6 +1919,35 @@ sub status_graph {
     };
 }
 
+=head2 @ANON_ATTRIBUTES
+
+The ILL request attributes that hold personal data of the end user. C<close> blanks
+them, and so does C<Close> of the supply driver for a migrated request.
+
+=cut
+
+our @ANON_ATTRIBUTES = qw(
+    end_user_library_card
+    end_user_address
+    end_user_approved_by
+    end_user_city
+    end_user_email
+    end_user_first_name
+    end_user_institution
+    end_user_institution_delivery
+    end_user_institution_phone
+    end_user_last_name
+    end_user_library_card
+    end_user_mobile
+    end_user_phone
+    end_user_user_id
+    end_user_zip_code
+    enduser_id
+    libris_enduser_request_id
+    user
+    user_id
+);
+
 sub close {
 
     my ( $self, $params ) = @_;
@@ -1880,29 +2050,7 @@ sub close {
         });
         $comment->store();
 
-        # Ill request attributes that should be anonymized
-        my @anon_fields = qw(
-            end_user_library_card
-            end_user_address
-            end_user_approved_by
-            end_user_city
-            end_user_email
-            end_user_first_name
-            end_user_institution
-            end_user_institution_delivery
-            end_user_institution_phone
-            end_user_last_name
-            end_user_library_card
-            end_user_mobile
-            end_user_phone
-            end_user_user_id
-            end_user_zip_code
-            enduser_id
-            libris_enduser_request_id
-            user
-            user_id
-        );
-        foreach my $field ( @anon_fields ) {
+        foreach my $field ( @ANON_ATTRIBUTES ) {
             if ( $request->extended_attributes->find({ 'type' => $field }) ) {
                 $request->extended_attributes->find({ 'type' => $field })->update({ 'value' => '' });
             }
@@ -2430,31 +2578,10 @@ sub get_data {
 
     my ( $ill_config, $fragment ) = @_;
 
-    my $base_url  = api_base_url($ill_config);
-    my $sigil     = $ill_config->{ 'libris_sigil' };
-    my $libriskey = $ill_config->{ 'libris_key' };
-
-    # Create a user agent object
-    my $ua = LWP::UserAgent->new;
-    $ua->agent("Koha ILL");
-
-    # Replace placeholders in the fragment
-    $fragment =~ s/__sigil__/$sigil/g;
-
-    # Create a request
-    my $url = "$base_url/$fragment";
-    if ( $ENV{LIBRIS_DEBUG} ) { warn "Requesting $url\n"; }
-    my $request = HTTP::Request->new( GET => $url );
-    $request->header( 'api-key' => $libriskey );
-
-    # Pass request to the user agent and get a response back
-    my $res = $ua->request($request);
-    die "Libris GET $url failed: " . $res->status_line . "\n" unless $res->is_success;
-
-    my $data = eval { decode_json( $res->content ) };
-    die "Libris GET $url: the answer is not valid JSON" . ( $@ ? ": $@" : "\n" ) if $@ || ref $data ne 'HASH';
-
-    return $data;
+    # The caller has already chosen the sigil and key (libris_sigil/libris_key), so those are
+    # used as they are and not looked up again among the configured libraries
+    my $client = Koha::Plugin::Com::OpenFifth::Libris::Supply::Client->new( { config => { %$ill_config, libraries => {} } } );
+    return $client->get( $ill_config->{libris_sigil}, $fragment );
 
 }
 
@@ -2626,9 +2753,22 @@ sub count_recordid {
 
 }
 
+# The error answer for an action that is not ours any more: requests to us are supply requests
+sub _supply_refusal {
+    my ($method) = @_;
+    return {
+        error   => 1,
+        status  => '',
+        message => 'Requests to us are handled under Supply requests',
+        method  => $method,
+        stage   => 'error',
+        next    => 'illview',
+    };
+}
+
 =head3 set_status_read
 
-Set the status of a request to "read" ("Läst").
+Set the status of a request to "read" ("Läst"). Refuses requests to us (C<OUT_>): those are supply requests.
 
 =cut
 
@@ -2637,6 +2777,7 @@ sub set_status_read {
     my ( $self, $params ) = @_;
 
     my $request = $params->{request};
+    return _supply_refusal( 'set_status_read' ) if $request->status =~ /^OUT_/;
     my $res = eval { _update_libris( $request, 'read' ) };
     my $error = $@;
     warn "Libris ILL backend: set_status_read failed: $error" if $error;
@@ -2686,6 +2827,7 @@ sub respond {
     # my $status = $request->status;
     # $status =~ m/(.*?_).*/g;
     # my $direction = $1;
+    return _supply_refusal( 'respond' ) if $request->status =~ /^OUT_/;
 
     if ( $stage && $stage eq 'response' ) { 
 
@@ -2805,38 +2947,12 @@ sub _update_libris {
 
     my ( $direction ) = ( $request->status // '' ) =~ m/^(IN|OUT)_/;
 
-    # Libris wants the timestamp of the version we are changing
-    my $orig_data = get_data( $ill_config, "illrequests/__sigil__/$orderid" );
-    my $timestamp = $orig_data->{'ill_requests'}->[0]->{'last_modified'};
-    die "Libris does not know order $orderid for sigil $sigil\n" unless defined $timestamp;
-
-    ## Make the call back to Libris, to change the status
-
-    my $ua = LWP::UserAgent->new;
-    $ua->agent("Koha ILL");
-
-    my $url = api_base_url($ill_config) . "/illrequests/$sigil/$orderid";
-    if ( $ENV{LIBRIS_DEBUG} ) { warn "POSTing to $url"; }
-    my $req = HTTP::Request->new( 'POST', $url );
-    $req->header( 'api-key' => $libris_key );
-    $req->header( 'Content-Type' => 'application/x-www-form-urlencoded' );
-    $req->content( "action=$action&timestamp=$timestamp$extra_content" );
-
-    my $res = $ua->request($req);
-    die "Libris POST $url failed: " . $res->status_line . "\n" unless $res->is_success;
-
-    my $new_data = eval { decode_json( $res->content ) };
-    die "Libris POST $url: the answer is not valid JSON" . ( $@ ? ": $@" : "\n" ) if $@ || ref $new_data ne 'HASH';
-
-    # An HTTP 200 does not mean Libris did it, e.g. when the timestamp was out of date
-    my $success = $new_data->{'update_success'};
-    if ( defined $success && $success =~ m/^(?:|0|false)$/i ) {
-        die "Libris did not accept '$action' for order $orderid: " . ( $new_data->{'update_message'} // 'no reason given' ) . "\n";
-    }
-    if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Update message: " . ( $new_data->{'update_message'} // '' ); }
+    # Libris wants the timestamp of the version we are changing; the client reads it and posts
+    my $client = Koha::Plugin::Com::OpenFifth::Libris::Supply::Client->new( { config => $ill_config } );
+    my $new_request = $client->update( $sigil, $orderid, $action, $extra_content );
+    my $res = $client->last_response;
 
     # Update the request in the database
-    my $new_request = $new_data->{'ill_requests'}->[0] || {};
     my $code = defined $new_request->{'status'} ? translate_status( $new_request->{'status'} ) : undef;
     if ( $direction && $code ) {
         $request->status( $direction . '_' . $code );
