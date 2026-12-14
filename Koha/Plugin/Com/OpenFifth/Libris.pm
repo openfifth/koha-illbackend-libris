@@ -33,6 +33,7 @@ use Koha::Libraries;
 use Koha::Notice::Templates;
 use List::Util qw( uniq );
 use Koha::Patron::Categories;
+use Koha::Plugin::Com::OpenFifth::Libris::Supply::Client;
 
 use C4::Biblio qw( AddBiblio ModBiblio DelBiblio );
 use C4::Context;
@@ -927,11 +928,8 @@ mistaken for "no such request".
 
 sub fetch_request {
     my ( $config, $sigil, $orderid ) = @_;
-    my $key = $config->{libraries}{$sigil}{libris_key} or return;
-    my %c = ( %$config, libris_sigil => $sigil, libris_key => $key );
-    my $data = get_data( \%c, "illrequests/__sigil__/$orderid" );
-    return unless $data->{count};
-    return $data->{ill_requests}->[0];
+    return unless $config->{libraries}{$sigil}{libris_key};
+    return Koha::Plugin::Com::OpenFifth::Libris::Supply::Client->new( { config => $config } )->request( $sigil, $orderid );
 }
 
 =head2 Migration from bm_librisill
@@ -2430,31 +2428,10 @@ sub get_data {
 
     my ( $ill_config, $fragment ) = @_;
 
-    my $base_url  = api_base_url($ill_config);
-    my $sigil     = $ill_config->{ 'libris_sigil' };
-    my $libriskey = $ill_config->{ 'libris_key' };
-
-    # Create a user agent object
-    my $ua = LWP::UserAgent->new;
-    $ua->agent("Koha ILL");
-
-    # Replace placeholders in the fragment
-    $fragment =~ s/__sigil__/$sigil/g;
-
-    # Create a request
-    my $url = "$base_url/$fragment";
-    if ( $ENV{LIBRIS_DEBUG} ) { warn "Requesting $url\n"; }
-    my $request = HTTP::Request->new( GET => $url );
-    $request->header( 'api-key' => $libriskey );
-
-    # Pass request to the user agent and get a response back
-    my $res = $ua->request($request);
-    die "Libris GET $url failed: " . $res->status_line . "\n" unless $res->is_success;
-
-    my $data = eval { decode_json( $res->content ) };
-    die "Libris GET $url: the answer is not valid JSON" . ( $@ ? ": $@" : "\n" ) if $@ || ref $data ne 'HASH';
-
-    return $data;
+    # The caller has already chosen the sigil and key (libris_sigil/libris_key), so those are
+    # used as they are and not looked up again among the configured libraries
+    my $client = Koha::Plugin::Com::OpenFifth::Libris::Supply::Client->new( { config => { %$ill_config, libraries => {} } } );
+    return $client->get( $ill_config->{libris_sigil}, $fragment );
 
 }
 
@@ -2805,38 +2782,12 @@ sub _update_libris {
 
     my ( $direction ) = ( $request->status // '' ) =~ m/^(IN|OUT)_/;
 
-    # Libris wants the timestamp of the version we are changing
-    my $orig_data = get_data( $ill_config, "illrequests/__sigil__/$orderid" );
-    my $timestamp = $orig_data->{'ill_requests'}->[0]->{'last_modified'};
-    die "Libris does not know order $orderid for sigil $sigil\n" unless defined $timestamp;
-
-    ## Make the call back to Libris, to change the status
-
-    my $ua = LWP::UserAgent->new;
-    $ua->agent("Koha ILL");
-
-    my $url = api_base_url($ill_config) . "/illrequests/$sigil/$orderid";
-    if ( $ENV{LIBRIS_DEBUG} ) { warn "POSTing to $url"; }
-    my $req = HTTP::Request->new( 'POST', $url );
-    $req->header( 'api-key' => $libris_key );
-    $req->header( 'Content-Type' => 'application/x-www-form-urlencoded' );
-    $req->content( "action=$action&timestamp=$timestamp$extra_content" );
-
-    my $res = $ua->request($req);
-    die "Libris POST $url failed: " . $res->status_line . "\n" unless $res->is_success;
-
-    my $new_data = eval { decode_json( $res->content ) };
-    die "Libris POST $url: the answer is not valid JSON" . ( $@ ? ": $@" : "\n" ) if $@ || ref $new_data ne 'HASH';
-
-    # An HTTP 200 does not mean Libris did it, e.g. when the timestamp was out of date
-    my $success = $new_data->{'update_success'};
-    if ( defined $success && $success =~ m/^(?:|0|false)$/i ) {
-        die "Libris did not accept '$action' for order $orderid: " . ( $new_data->{'update_message'} // 'no reason given' ) . "\n";
-    }
-    if ( $ENV{LIBRIS_DEBUG} ) { warn "*** Update message: " . ( $new_data->{'update_message'} // '' ); }
+    # Libris wants the timestamp of the version we are changing; the client reads it and posts
+    my $client = Koha::Plugin::Com::OpenFifth::Libris::Supply::Client->new( { config => $ill_config } );
+    my $new_request = $client->update( $sigil, $orderid, $action, $extra_content );
+    my $res = $client->last_response;
 
     # Update the request in the database
-    my $new_request = $new_data->{'ill_requests'}->[0] || {};
     my $code = defined $new_request->{'status'} ? translate_status( $new_request->{'status'} ) : undef;
     if ( $direction && $code ) {
         $request->status( $direction . '_' . $code );
