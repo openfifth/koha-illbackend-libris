@@ -377,6 +377,47 @@ subtest 'Close reaches the legacy copy whichever row carries it' => sub {
     unlike( rows_text(9511), qr/Testsson|TESTCARD1|example\.org/, 'every row is clean' );
 };
 
+subtest 'every personal key Libris sends is removed from both copies' => sub {
+    plan tests => 8;
+    no warnings 'once';
+    my @personal = @Koha::Plugin::Com::OpenFifth::Libris::Supply::Store::PERSONAL_KEYS;
+
+    # every fixture: what looks personal is a personal key
+    my @unknown;
+    foreach my $name (qw( delivered incoming may_reserve notfullfilled recent update_read update_response_neg )) {
+        foreach my $r ( @{ fixture($name)->{ill_requests} || [] } ) {
+            push @unknown, grep { my $k = $_; /user/i && !grep { $_ eq $k } @personal } keys %$r;
+        }
+    }
+    is_deeply( \@unknown, [], 'every user key of the fixtures is in @PERSONAL_KEYS' );
+
+    # a request carrying every personal key, and a legacy copy holding the same as 1.x stored it:
+    # one attribute for a value, <key>_<field> for a hash
+    my $data = libris_data( 'delivered', 9521, 'Levererad', { message => 'Test Testsson ringde' } );
+    $data->{$_} //= 'TESTCARD1' for @personal;
+    is( ref $data->{end_user}, 'HASH', 'precondition: the fixture has an end user' );
+    my ($result) = poll_with( delivered => [$data] );
+    my $request = request_of(9521);
+    my $patron  = $builder->build_object( { class => 'Koha::Patrons' } );
+    my $legacy  = $builder->build_object( { class => 'Koha::ILL::Requests', value => { backend => 'Libris', status => 'OUT_MIGRATED', orderid => '9521', borrowernumber => $patron->borrowernumber } } );
+    my %flat;
+    foreach my $key ( @personal, 'message' ) {
+        if ( ref $data->{$key} eq 'HASH' ) { $flat{"${key}_$_"} = $data->{$key}{$_} for keys %{ $data->{$key} } }
+        else                               { $flat{$key} = $data->{$key} }
+    }
+    $flat{title} = 'Kvar';
+    Koha::ILL::Request::Attribute->new( { illrequest_id => $legacy->id, type => $_, value => $flat{$_} } )->store for sort keys %flat;
+    is( $store->link_legacy( $request, $legacy->id ), 1, 'the legacy copy is linked' );
+    like( raw_row(9521), qr/TESTCARD1/, 'precondition: the personal keys are stored' );
+
+    ok( Koha::ILL::Supply->perform_action( $request, 'Close', {} ), 'Close' );
+    my $row = $store->find( { sigil => 'Tst', lf_number => '9521' } );
+    is_deeply( [ $row->{end_user}, grep { exists $row->{payload}{$_} } @personal, 'message' ], [undef], 'no personal key is left in the plugin copy' );
+    my %left = map { $_->type => $_->value } Koha::ILL::Requests->find( $legacy->id )->extended_attributes->as_list;
+    is_deeply( [ sort grep { $_ ne 'title' && length $left{$_} } keys %left ], [], 'every one of them is blanked in the legacy copy' );
+    is( $left{title}, 'Kvar', '... and nothing else' );
+};
+
 subtest 'a status the core does not apply makes Close fail and roll back' => sub {
     plan tests => 4;
     my ($result) = poll_with( delivered => [ libris_data( 'delivered', 9701, 'Levererad', { message => 'Test Testsson ringde' } ) ] );
