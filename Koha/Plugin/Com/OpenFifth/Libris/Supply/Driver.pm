@@ -564,6 +564,15 @@ C<hold_waiting>, C<hold_waiting_reverted>, C<hold_cancelled>, C<checkout>,
 C<loan_completed>) change nothing at Libris: they are logged and acknowledged. Any
 other action returns 0.
 
+C<Respond> (C<response_id> 1 to 9, an optional C<added_response> text and
+C<may_reserve>) is sent the same way, see L</_send_respond>. C<Close> is not
+implemented yet and returns 0.
+
+A later C<die> (here or in the core) rolls back the local state of the action,
+C<set_last_modified> included, while Libris has already changed. That is safe:
+C<Client::update> re-reads C<last_modified> before each POST, and the next poll
+compares Libris with the core request and re-emits the status the rollback lost.
+
 =cut
 
 sub send_update {
@@ -575,7 +584,8 @@ sub send_update {
         Koha::Logger->get->info( "Libris supply: $action noted for request " . $request->id );
         return 1;
     }
-    return $self->_send_read($request) if $action eq 'Read';
+    return $self->_send_read($request)                                  if $action eq 'Read';
+    return $self->_send_respond( $request, $event->{payload} || {} ) if $action eq 'Respond';
     return 0;
 }
 
@@ -597,8 +607,61 @@ sub _send_read {
     return 1;
 }
 
+=head2 _send_respond
+
+  $driver->_send_respond( $request, { response_id => 4, added_response => '...', may_reserve => 0 } );
+
+Sends the answer to Libris. C<response_id> must be a digit 1 to 9, else it dies
+before anything is sent. Records the new C<last_modified>, then applies the status
+of the Libris answer (a C<MAK> answer also clears C<pending_action>). An answer
+whose status is unknown leaves the status as it is and is logged (sigil and
+C<lf_number> and the status text only). Errors carry no key and no end user data.
+
+=cut
+
+sub _send_respond {
+    my ( $self, $request, $p ) = @_;
+    require Koha::Plugin::Com::OpenFifth::Libris;
+
+    my $response_id = $p->{response_id};
+    die "Respond needs a response_id from 1 to 9\n" unless defined $response_id && !ref $response_id && $response_id =~ /^[1-9]$/;
+
+    my $row = $self->store->find_for_request($request) or die 'no Libris data for request ' . $request->id . "\n";
+    my $answer = try {
+        $self->client->update(
+            $row->{sigil}, $request->external_id,
+            'response',
+            {
+                response_id    => $response_id,
+                added_response => $p->{added_response} // '',
+                may_reserve    => $p->{may_reserve} ? 1 : 0,
+            }
+        );
+    } catch {
+        die 'Libris Respond failed for ' . $row->{sigil} . '/' . $request->external_id . ': ' . $self->clean_error($_) . "\n";
+    };
+    $answer = {} unless ref $answer eq 'HASH';
+
+    $self->store->set_last_modified( $row->{id}, $answer->{last_modified} ) if defined $answer->{last_modified};
+
+    my $text = $answer->{status};
+    my $code = defined $text ? Koha::Plugin::Com::OpenFifth::Libris::translate_status($text) : undef;
+    if ( defined $code ) {
+        $self->_apply_native_status( $request, $code, $code eq 'MAK' ? { pending_action => undef } : {} );
+    } else {
+        ( my $shown = $text // '(none)' ) =~ s/[\x00-\x1F\x7F]//g;
+        $shown = substr( $shown, 0, 60 );
+        Koha::Logger->get->warn(
+            'Libris Respond: unknown status ' . $shown . ' in the answer for ' . $row->{sigil} . '/' . $request->external_id );
+    }
+    return 1;
+}
+
 # Hands a status_changed event for the request to the core, the same path a remote
-# change takes. Dies when the core does not return the request.
+# change takes. Dies when the core does not return the request. When the request
+# does not end up with the status asked for (the core ignores what it cannot
+# apply) a warning is logged but nothing dies: Libris has already changed and the
+# next poll heals the difference.
 sub _apply_native_status {
     my ( $self, $request, $code, $extra ) = @_;
     my $result = Koha::ILL::Supply->process_event(
@@ -613,6 +676,12 @@ sub _apply_native_status {
         )
     );
     die "Libris status $code could not be applied to request " . $request->id . "\n" unless $result;
+
+    $result->discard_changes;
+    if ( ( $result->driver_status // '' ) ne $code ) {
+        my $row = $self->store->find_for_request($request);
+        Koha::Logger->get->warn( 'Libris supply: status ' . $code . ' was not applied to ' . ( $row ? "$row->{sigil}/$row->{lf_number}" : 'request ' . $request->id ) );
+    }
     return $result;
 }
 

@@ -105,6 +105,14 @@ subtest 'anonymise' => sub {
     is( $store->find( { sigil => 'Tst', lf_number => '9101' } )->{legacy_illrequest_id}, $found->{legacy_illrequest_id}, 'legacy id unchanged' );
 };
 
+subtest 'anonymise twice keeps the first timestamp' => sub {
+    my $found = $store->find( { sigil => 'Tst', lf_number => '9101' } );
+    my $table = plugin()->get_qualified_table_name('libris_requests');
+    C4::Context->dbh->do( "UPDATE `$table` SET anonymised_on = '2020-01-02 03:04:05' WHERE id = ?", undef, $found->{id} );
+    $store->anonymise( $found->{id} );
+    is( $store->find( { sigil => 'Tst', lf_number => '9101' } )->{anonymised_on}, '2020-01-02 03:04:05', 're-anonymising does not reset anonymised_on' );
+};
+
 subtest 'link, find_for_request, set_last_modified' => sub {
     my $row = $store->upsert( { sigil => 'Tst', lf_number => '9102', data => { %$incoming, lf_number => 9102 } } );
     my $request = $builder->build_object(
