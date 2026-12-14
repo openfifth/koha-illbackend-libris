@@ -103,13 +103,19 @@ Koha 27.05 or later. Add one line to the crontab, here every five minutes:
 every configured sigil, and every Libris mode named in C<cron_modes> except
 C<outgoing>, or all of C<recent>, C<incoming>, C<may_reserve>, C<notfullfilled> and
 C<delivered> when none is named. Without C<--confirm> the script is a dry run: it
-polls and reports how many events there would be. No supply requests or events are
-stored, but the poll itself still runs for real: the plugin's own table (which
-holds the requests, with the end user's data) and new partners and their patrons
-may still be created. Nothing is sent to Libris. Add C<-v> to see the number of
+polls and reports how many events there would be, and B<stores nothing in Koha>. The
+script runs everything, the plugin's poll included, in one database transaction and
+rolls it back: no supply requests, partners or patrons and no rows in the plugin's
+own table are left. Nothing is sent to Libris either way. (This is the script's
+doing. Code that calls C<< Koha::ILL::Supply->poll_all >> itself is not wrapped like
+that: what the poll writes on its own, the plugin's table, new partners and their
+patrons, is then kept even if no event is processed.) Add C<-v> to see the number of
 events processed. A request that could not be processed is
 listed on standard error and the exit status is 1, so cron mails it; the next run
-tries it again. The poll only reads from Libris.
+tries it again. The same happens, with one failure for the whole run, when not a
+single list could be fetched from Libris for any sigil (Libris is down, or no API key
+is accepted); when only some lists fail, they are logged and the rest is processed.
+The poll only reads from Libris, and gives it 30 seconds to answer each call.
 
 B<Do not let runs overlap.> The script takes no lock: a run that starts while the
 previous one is still going can handle the same request twice. Use an interval

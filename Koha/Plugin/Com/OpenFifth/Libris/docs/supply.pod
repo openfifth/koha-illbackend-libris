@@ -45,13 +45,16 @@ The poll of the supply framework fetches the requests, see F<docs/cron.pod>: one
 poll for every configured sigil, and for every Libris mode in C<cron_modes> (without
 C<outgoing>; all of C<recent>, C<incoming>, C<may_reserve>, C<notfullfilled> and
 C<delivered> when none is named). A request that several modes list is handled
-once. The poll only reads from Libris, it never changes anything there. Note that a dry run of
-the poll (F<docs/cron.pod>) stores no supply requests or events, but the plugin's own
-table and new partners and patrons may still be created. A request or
+once. The poll only reads from Libris, it never changes anything there. A dry run of
+the cron script (F<docs/cron.pod>) stores nothing in Koha: the script rolls back
+everything, including the plugin's own table and new partners and patrons. A request or
 a mode that fails is logged (with the sigil and order number, never the API key or
-anything about the end user) and skipped; the others go on. A request that is
+anything about the end user) and skipped; the others go on. When every mode of every
+sigil fails (Libris is down, or no API key is accepted) the poll as a whole is
+reported as failed. A request that is
 already up to date causes nothing, and one whose processing failed is tried again by
-the next poll.
+the next poll. A request that was closed as an ILL request in version 1.x is left
+alone, even while Libris still lists it.
 
 =head2 Statuses
 
@@ -71,7 +74,7 @@ with the Swedish name) and moves the status of the supply framework with it:
  MAK    Makulerad       cancelled               clears the pending action
  AVBEST Avbeställd      (not changed)           sets the pending action "cancel"
  EJAVB  Ej avbeställd!  (not changed)           clears the pending action
- AVSL   Avslutad        completed or cancelled  set by Close only, see below
+ AVSL   Avslutad        see Closing a request   set by Close only
 
 Avbeställd, Ej avbeställd! and Avslutad are only recorded; they do not change the
 status of the request. B<Avbeställd> (the requesting library cancelled) marks the
