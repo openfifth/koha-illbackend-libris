@@ -202,6 +202,13 @@ constructor when a newer version was installed, and the tool must not migrate be
 operator said C<--confirm>. Upgrading the plugin through the tool therefore does not
 auto-migrate: the operator runs the tool.
 
+The migration runs once however the upgrade is started. Koha builds the plugin again while
+the migration runs (each event asks for the drivers, which constructs every enabled plugin)
+and the new version is not recorded yet: such a nested C<upgrade> returns 1 and does nothing
+(C<$MIGRATING>). Across processes (every Plack worker runs the upgrade when it first builds
+the plugin) a MySQL user lock (C<GET_LOCK>, waited for one second) lets one of them migrate;
+the others upgrade without migrating and without a summary line, and log that at info.
+
 C<install> does not migrate. A fresh install on a site that still has requests of the 1.x
 backend needs F<tools/migrate_supply.pl --confirm> once.
 
@@ -223,8 +230,15 @@ sub install {
     return 1;
 }
 
+# True while an upgrade of this process runs. The migration makes Koha build the plugin
+# again (process_event asks the registry for the drivers, which constructs every enabled
+# plugin), and the version is not recorded until the upgrade returns.
+our $MIGRATING = 0;
+
 sub upgrade {
     my ( $self, $args ) = @_;
+    return 1 if $MIGRATING;
+    local $MIGRATING = 1;
     warn "Libris ILL backend: $_\n" for @{ $self->environment_warnings };
     return 0 unless $self->_supply_framework_available;
     $self->_supply_store->install;
@@ -239,6 +253,16 @@ sub upgrade {
 # only warns and logs a safe reason: the tool migrate_supply.pl can be run again, and so can the upgrade.
 sub _migrate_to_supply {
     my ($self) = @_;
+
+    # One process at a time: every Plack worker that starts on the new version runs the upgrade.
+    my $dbh  = C4::Context->dbh;
+    my $lock = _migration_lock_name();
+    my ($locked) = eval { $dbh->selectrow_array( 'SELECT GET_LOCK(?, 1)', undef, $lock ) };
+    unless ($locked) {
+        eval { Koha::Logger->get( { interface => 'intranet' } )->info('Libris migration on upgrade: another process is migrating, nothing done here') };
+        return;
+    }
+
     my $ok = eval {
         require Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate;
         my $report = Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate->new( { plugin => $self } )->run( { dry_run => 0 } );
@@ -267,7 +291,14 @@ sub _migrate_to_supply {
         eval { Koha::Logger->get( { interface => 'intranet' } )->error("Libris migration on upgrade failed: $reason") };
         warn "Libris ILL backend: the migration to supply requests failed, run tools/migrate_supply.pl -v to retry\n";
     }
+    eval { $dbh->selectrow_array( 'SELECT RELEASE_LOCK(?)', undef, $lock ) };
     return;
+}
+
+# The name of the MySQL user lock (GET_LOCK) that keeps two processes from migrating at the
+# same time. User locks are server-wide, so the name carries the database.
+sub _migration_lock_name {
+    return substr( 'libris_supply_migration.' . ( C4::Context->config('database') // '' ), 0, 64 );
 }
 
 sub _supply_store {

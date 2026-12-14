@@ -17,14 +17,16 @@ use Test::MockModule;
 use C4::Context;
 use t::lib::TestBuilder;
 use t::lib::Mocks;
+use Koha::Cache::Memory::Lite;
 use Koha::Database;
 use Koha::ILL::Requests;
 use Koha::ILL::Request::Attribute;
 use Koha::ILL::Supply;
+use Koha::ILL::Supply::Registry;
 use Koha::ILL::Supply::Requests;
 use lib 't/lib';
 use LibrisTestHelper qw(
-    supply_framework_or_skip ensure_supply_tables supply_driver libris_config mock_client plugin
+    supply_framework_or_skip ensure_supply_tables supply_driver libris_config mock_client plugin unregister_supply_driver
 );
 
 supply_framework_or_skip();
@@ -594,6 +596,81 @@ subtest 'upgrade logs a failure with its safe reason' => sub {
     my @errors = grep { $_->[0] eq 'error' } @logged;
     is( scalar @errors, 1, 'one error is logged' );
     like( $errors[0][1], qr/\ALibris migration on upgrade failed: Libris Tst\/8402: no receiving library\z/, '... with the reason our own code gives, and nothing else of the text' );
+};
+
+subtest 'an upgrade triggered by the constructor migrates once' => sub {
+    plan tests => 13;
+    my $installs = 0;
+    my $sm = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris::Supply::Store');
+    $sm->mock( install => sub { $installs++; return 1 } );    # no DDL inside the transaction
+    delete local $ENV{LIBRIS_SKIP_UPGRADE_MIGRATION};
+
+    my @rows = map { legacy( 'OUT_UTEL', $_ ) } 8551 .. 8553;
+    my ( $mock, $calls ) = mock_client();
+
+    # what a run will find: the transaction may hold open requests of earlier subtests
+    my %expect;
+    $expect{ $_->{result} }++ for @{ $migrate->run( { dry_run => 1 } ) };
+    my $migrated = ( $expect{would_migrate} // 0 ) + ( $expect{would_link} // 0 ) + ( $expect{would_link_closed} // 0 );
+    my ( $skipped, $errors ) = ( $expect{skipped} // 0, $expect{error} // 0 );
+    my $counts = sprintf( 'migrated %d, skipped %d, errors %d', $migrated, $skipped, $errors );
+    cmp_ok( $migrated, ">=", 3, "precondition: the three open requests would be migrated" ) or diag explain [ grep { ( $_->{orderid} // "" ) =~ /^855/ } @{ $migrate->run( { dry_run => 1 } ) } ];
+
+    my $runs = 0;
+    my $mm   = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris::Supply::Migrate');
+    $mm->mock( run => sub { $runs++; return $mm->original('run')->(@_) } );
+
+    # As when Koha starts after the new version was put in place: an older version is recorded,
+    # no plugin object is cached, and the driver comes from the plugin's hook.
+    my $plugin = plugin();
+    my @keys   = qw( __INSTALLED__ __ENABLED__ __INSTALLED_VERSION__ last_supply_migration last_upgraded );
+    my %saved  = map { $_ => scalar $plugin->retrieve_data($_) } @keys;
+    $plugin->store_data( { __INSTALLED__ => 1, __ENABLED__ => 1, __INSTALLED_VERSION__ => '1.9.0', last_supply_migration => 'none yet' } );
+    unregister_supply_driver();
+    Koha::Cache::Memory::Lite->flush;
+
+    my @warnings;
+    my $new;
+    {
+        local $SIG{__WARN__} = sub { push @warnings, @_ };
+        $new = Koha::Plugin::Com::OpenFifth::Libris->new( { enable_plugins => 1 } );
+    }
+    ok( $new, 'the plugin is constructed' );
+    is( $runs,     1, 'the migration ran once' );
+    is( $installs, 1, '... in one upgrade' );
+    my @summary = grep { /migrated \d+ requests to supply requests/ } @warnings;
+    is( scalar @summary, 1, 'one summary line' ) or diag explain \@warnings;
+    like( $summary[0] // '', qr/\ALibris ILL backend: migrated $migrated requests to supply requests, skipped $skipped, errors $errors\b/, '... with the final counts' );
+    unlike( join( '', @warnings ), qr/failed during upgrade|migration to supply requests failed/, 'nothing reported as failed' );
+    like( $new->retrieve_data('last_supply_migration'), qr/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d: \Q$counts\E\z/, 'last_supply_migration holds the final counts' );
+    is( ( scalar grep { Koha::ILL::Requests->find( $_->id )->status eq 'OUT_MIGRATED' } @rows ), 3, 'the three requests are migrated' );
+    is( supply_count( [ 8551 .. 8553 ] ), 3, '... to three supply requests' );
+    is( Koha::ILL::Supply::Requests->search( { driver => 'Libris', external_id => [ 8551 .. 8553 ] } )->count, 3, '... one each' );
+    is( $new->retrieve_data('__INSTALLED_VERSION__'), $new->get_metadata->{version}, 'the new version is recorded' );
+
+    # another process holds the migration lock: this one upgrades without migrating
+    my $other = Koha::Database->dbh;
+    my ($name) = Koha::Plugin::Com::OpenFifth::Libris::_migration_lock_name();
+    $other->selectrow_array( 'SELECT GET_LOCK(?, 0)', undef, $name ) or die "could not take the lock\n";
+    legacy( 'OUT_UTEL', 8554 );
+    $new->store_data( { last_supply_migration => 'unchanged' } );
+    ( $runs, @warnings ) = (0);
+    my $result;
+    {
+        local $SIG{__WARN__} = sub { push @warnings, @_ };
+        $result = $new->upgrade;
+    }
+    $other->selectrow_array( 'SELECT RELEASE_LOCK(?)', undef, $name );
+    $other->disconnect;
+    is_deeply(
+        [ $result, $runs, scalar( grep { /supply requests|migration/i } @warnings ), $new->retrieve_data('last_supply_migration'), scalar request_of(8554) ],
+        [ 1,       0,     0,                                      'unchanged',                                  undef ],
+        'while another process migrates: the upgrade succeeds, migrates nothing, warns nothing and keeps the summary'
+    );
+
+    $plugin->store_data( { map { $_ => $saved{$_} } grep { defined $saved{$_} } @keys } );
+    Koha::Cache::Memory::Lite->flush;
+    Koha::ILL::Supply::Registry->register($driver);
 };
 
 subtest 'the migrate_supply tool' => sub {
