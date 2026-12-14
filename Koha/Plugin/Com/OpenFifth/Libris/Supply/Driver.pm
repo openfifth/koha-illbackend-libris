@@ -535,10 +535,12 @@ my %LIFECYCLE = map { $_ => 1 } qw( hold_created hold_waiting hold_waiting_rever
 The staff actions offered for a request, by its Libris status (C<driver_status>):
 C<Read> (C<Läst>) for C<UTEL> and C<REM>; C<Respond> (C<Svara>, with the answer to
 send) for C<UTEL>, C<REM>, C<LAST>, C<KANRES> and C<RES>; and C<Close> (C<Avsluta>,
-which also removes the end user's personal data) when the request is completed,
-unfilled or cancelled, or has status C<LEV>, C<RESAD>, C<KANRES>, C<NEG> or C<MAK>.
+which also removes the end user's personal data) for every status the driver knows
+(the keys of L</status_map>) except C<AVSL>, as the legacy backend offered it: the end
+user's data must be removable whatever state Libris left the request in.
 Nothing is offered once the request is C<AVSL> or when the status is unknown. No
-action declares a C<status>: the new status comes from the Libris answer.
+action declares a C<status>: the new status comes from the Libris answer, or from
+L</_close>.
 
 =cut
 
@@ -554,12 +556,9 @@ sub available_actions {
         KANRES => [qw( Respond )],
         RES    => [qw( Respond )],
     );
-    my %closable = map { $_ => 1 } qw( LEV RESAD KANRES NEG MAK );
-    my $known    = exists $base{$native} || $closable{$native} || exists $STATUS_MAP{$native};
-    return [] unless $known;
+    return [] unless exists $STATUS_MAP{$native};
 
-    my @ids = @{ $base{$native} || [] };
-    push @ids, 'Close' if $closable{$native} || grep { $request->status eq $_ } qw( completed unfilled cancelled );
+    my @ids = ( @{ $base{$native} || [] }, 'Close' );
 
     my %declaration = (
         Read    => { id => 'Read', label => 'Läst', fields => [] },
@@ -709,12 +708,13 @@ What C<Close> does, in this order; any failure dies so the action rolls back:
 
 =item 1. the C<AnonymousPatron> system preference must be set
 
-=item 2. for a migrated request (its store row has a C<legacy_illrequest_id>) with a
+=item 2. for a migrated request (any of its store rows has a C<legacy_illrequest_id>;
+a request listed under several sigils has several rows) with a
 C<biblio_id>: the stub items (item type C<ill_itemtype>) are retyped, set not for
 loan, stripped of the barcode and deleted, and the record is deleted when at least
-one stub item went and no other item is left on it (a C<DelBiblio> error dies); then,
-if the legacy ILL request still exists, its patron becomes the anonymous patron and
-its end-user attributes are blanked: those of
+one stub item went and no other item is left on it (a C<DelBiblio> error dies); then
+every legacy ILL request those rows name that still exists gets the anonymous patron
+and its end-user attributes are blanked: those of
 C<@Koha::Plugin::Com::OpenFifth::Libris::ANON_ATTRIBUTES>, every C<end_user_*>
 attribute and the free-text C<message>. A request that is not migrated keeps its
 record and items, which belong to the catalogue.
@@ -723,10 +723,12 @@ record and items, which belong to the catalogue.
 anonymised, see L<Koha::Plugin::Com::OpenFifth::Libris::Supply::Store/anonymise>: end
 user data and the free-text C<message> go, the rest of the payload stays
 
-=item 4. the native status becomes C<AVSL>. The request becomes C<completed> when
-that is a legal move from its status, otherwise (C<accepted>, C<conditional>)
-C<cancelled>; C<completed>, C<unfilled> and C<cancelled> keep their status. Dies when
-the request does not end with C<AVSL>, so nothing above is kept.
+=item 4. the native status becomes C<AVSL> and a pending action is cleared. The request
+becomes C<completed> when that is a legal move from its status (C<shipped>,
+C<returned>), otherwise C<cancelled> (C<requested>, C<accepted>, C<conditional>: a
+request closed before it was supplied); C<completed>, C<unfilled> and C<cancelled>
+keep their status. Dies when the request does not end with C<AVSL>, so nothing above
+is kept.
 
 =back
 
@@ -745,9 +747,12 @@ sub _close {
     my $row = $self->store->find_for_request($request) or die 'no Libris data for request ' . $request->external_id . "\n";
     my $who = "Libris $row->{sigil}/$row->{lf_number}";
 
-    if ( $row->{legacy_illrequest_id} ) {
+    # every row of the request may name a legacy copy, not only the one found above
+    my %legacy_ids = map { $_ => 1 } grep { defined } $row->{legacy_illrequest_id}, $self->store->legacy_ids_for_request($request);
+    if (%legacy_ids) {
         $self->_remove_stub_record( $request, $who ) if $request->biblio_id;
-        if ( my $legacy = Koha::ILL::Requests->find( $row->{legacy_illrequest_id} ) ) {
+        foreach my $id ( sort { $a <=> $b } keys %legacy_ids ) {
+            my $legacy = Koha::ILL::Requests->find($id) or next;
             $self->anonymise_legacy( $legacy, $anon );
         }
     }

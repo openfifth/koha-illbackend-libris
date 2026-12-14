@@ -86,16 +86,18 @@ Libris status:
 
  Libris status                  Läst   Svara   Avsluta
  -----------------------------  -----  ------  --------
- UTEL, REM                      yes    yes
- LAST, RES                             yes
- KANRES                                yes     yes
+ UTEL, REM                      yes    yes     yes
+ LAST, RES, KANRES                     yes     yes
  LEV, RESAD, NEG, MAK                          yes
- AVBEST, EJAVB                                 only if the request is completed,
-                                               unfilled or cancelled
+ AVBEST, EJAVB                                 yes
  AVSL (closed)                  nothing
 
-A request whose status the plugin does not know is offered nothing. Avsluta is also
-offered for any other request that is already completed, unfilled or cancelled.
+A request whose status the plugin does not know is offered nothing. Avsluta is
+offered from every other status until the request is closed, as it was in version
+1.x: the end user's personal data can always be removed, also from a request that
+was never answered or that the requesting library cancelled. Closing a request that
+is still waiting for an answer does not answer it: answer first (Svara) if the
+requesting library should hear from us.
 
 =over 4
 
@@ -166,10 +168,13 @@ nothing else is on it. A request that was never migrated keeps any catalogue
 record it points to: nothing in the catalogue is touched.
 
 =item * the Libris status becomes B<Avslutad> (C<AVSL>), always. The status of the
-supply request becomes B<completed> where its life cycle allows it. A request in
-the status accepted (B<Reserverad>) or conditional (B<Kan reserveras>) can not be
-completed, so it becomes B<cancelled>. A request that already was completed, unfilled or cancelled keeps that
-status. Any pending cancellation is cleared.
+supply request becomes B<completed> where its life cycle allows it (a request that
+was shipped: B<Levererad>). A request that was not supplied can not be completed, so
+it becomes B<cancelled>: one in the status requested (B<Uteliggande>, B<Remitterad>,
+B<Läst>, B<Reservation>, B<Avbeställd>, B<Ej avbeställd!>), accepted
+(B<Reserverad>) or conditional (B<Kan reserveras>). A request that already was
+completed, unfilled or cancelled keeps that status. Any pending cancellation is
+cleared.
 
 =back
 
@@ -188,8 +193,8 @@ Holds and circulation for supply requests may come in a later version.
 
 =item * B<There is no answer to a cancellation.> The plugin records that the
 requesting library has cancelled (Avbeställd), but does not send an answer to it,
-and has no action for Libris's cancellation answer. Such a request is offered no
-action until it is completed, unfilled or cancelled, when it can be closed.
+and has no action for Libris's cancellation answer. Such a request can only be
+closed (Avsluta).
 
 =item * What Libris means exactly by Reservation (C<RES>), Avbeställd (C<AVBEST>) and
 Ej avbeställd! (C<EJAVB>) has not been confirmed against Libris. The plugin takes them
