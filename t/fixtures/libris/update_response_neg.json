@@ -1,0 +1,49 @@
+{
+   "count" : 1,
+   "ill_requests" : [
+      {
+         "active_library" : "Tst",
+         "author" : "Testsson, Test",
+         "bib_id" : "BIB9101",
+         "delivery_type" : "",
+         "delivery_type_code" : "",
+         "end_user" : {
+            "email" : "test@example.org",
+            "first_name" : "Test",
+            "last_name" : "Testsson",
+            "library_card" : "TESTCARD1"
+         },
+         "imprint" : "",
+         "isbn_issn" : "9780000000001",
+         "last_modified" : "2026-12-01 09:05:00",
+         "lf_number" : 9101,
+         "media_type" : "Lån",
+         "message" : "",
+         "place_of_publication" : "",
+         "processing_time" : "",
+         "processing_time_code" : "",
+         "receiving_library" : {
+            "library_code" : "Zzz",
+            "name" : "Testbib"
+         },
+         "recipients" : [
+            {
+               "is_active_library" : 1,
+               "library_code" : "Zzz",
+               "library_id" : 1,
+               "location" : "Hylla"
+            }
+         ],
+         "request_id" : "Tst-9101",
+         "request_type" : "Lån",
+         "requesting_library" : "Tst",
+         "status" : "Negativt svar",
+         "title" : "Testtitel 9101",
+         "user_id" : "TESTCARD1",
+         "xstatus" : "Ny",
+         "year" : "2020"
+      }
+   ],
+   "update_message" : "",
+   "update_success" : 1
+}

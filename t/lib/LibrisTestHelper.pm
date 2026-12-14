@@ -6,7 +6,15 @@ package LibrisTestHelper;
 use Modern::Perl;
 use utf8;
 use Exporter 'import';
-our @EXPORT_OK = qw( plugin libris_config sample_request reset_plugin_state );
+our @EXPORT_OK = qw(
+    plugin libris_config sample_request reset_plugin_state
+    fixture supply_framework_or_skip mock_client ensure_supply_tables
+);
+
+use File::Basename qw( dirname );
+use JSON qw( decode_json );
+use Test::MockModule;
+use Test::More ();
 
 use Koha::Database;
 use t::lib::TestBuilder;
@@ -119,6 +127,117 @@ sub sample_request {
         recipients => [ { library_code => 'Zzz', library_id => 1, location => 'Hylla', is_active_library => 1 } ],
         %{ $overrides || {} },
     };
+}
+
+=head2 fixture
+
+  my $data = fixture('incoming');
+
+The decoded C<t/fixtures/libris/$name.json>. A fresh copy on every call, so a test
+may change it. Dies if there is no such fixture.
+
+=cut
+
+sub fixture {
+    my ($name) = @_;
+    my $file = dirname(__FILE__) . "/../fixtures/libris/$name.json";
+    open my $fh, '<:raw', $file or die "No Libris fixture '$name' ($file): $!\n";
+    my $json = do { local $/; <$fh> };
+    close $fh;
+    return decode_json($json);
+}
+
+=head2 supply_framework_or_skip
+
+  supply_framework_or_skip();
+
+Call it first in every supply test: skips the whole file (C<skip_all>) unless the
+core has the supply drivers, that is C<Koha::ILL::Supply::Driver> can C<poll_scope>
+and C<status_changed> is one of the C<Koha::ILL::Supply::Event> types.
+
+=cut
+
+sub supply_framework_or_skip {
+    my $ok = eval {
+        require Koha::ILL::Supply::Driver;
+        require Koha::ILL::Supply::Event;
+        Koha::ILL::Supply::Driver->can('poll_scope')
+            && grep { $_ eq 'status_changed' } Koha::ILL::Supply::Event::TYPES();
+    };
+    Test::More::plan( skip_all => 'needs Koha supply drivers (Bugs 44444/44483)' ) unless $ok;
+    return;
+}
+
+=head2 mock_client
+
+  my ( $mock, $calls ) = mock_client( \%opt );
+
+Mocks C<get> and C<update> of Koha::Plugin::Com::OpenFifth::Libris::Supply::Client
+(C<requests>, C<request> and C<library> go through C<get>, so they are covered).
+Keep C<$mock> in scope for as long as the mock should last.
+
+C<get> serves C<fixture(MODE)> for C<illrequests/__sigil__/MODE> when MODE is in
+C<< $opt->{modes} >> (an arrayref), an empty C<< { count => 0, ill_requests => [] } >>
+for any other mode, and C<fixture('library_Zzz')> for C<libraries/...>. Pass
+C<< $opt->{get} >> (called as C<< ->($self, $sigil, $fragment) >>) to replace it.
+C<update> calls C<< $opt->{update} >> (as C<< ->($self, $sigil, $orderid, $action, $params) >>)
+and dies with 'unexpected POST' if there is none.
+
+Every call is pushed onto C<@$calls> as C<[ 'get' | 'update', @args ]> (without the object).
+
+=cut
+
+sub mock_client {
+    my ($opt) = @_;
+    $opt ||= {};
+    require Koha::Plugin::Com::OpenFifth::Libris::Supply::Client;
+
+    my %served = map { $_ => 1 } @{ $opt->{modes} || [] };
+    my @calls;
+    my $mock = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris::Supply::Client');
+
+    $mock->mock(
+        get => sub {
+            my ( $self, @args ) = @_;
+            push @calls, [ 'get', @args ];
+            return $opt->{get}->( $self, @args ) if $opt->{get};
+
+            my $fragment = $args[1];
+            return fixture('library_Zzz') if $fragment =~ m{^libraries/};
+            if ( $fragment =~ m{^illrequests/__sigil__/(\w+)} ) {
+                return $served{$1} ? fixture($1) : { count => 0, ill_requests => [] };
+            }
+            die "mock_client: no default answer for GET $fragment\n";
+        }
+    );
+    $mock->mock(
+        update => sub {
+            my ( $self, @args ) = @_;
+            push @calls, [ 'update', @args ];
+            die "unexpected POST\n" unless $opt->{update};
+            return $opt->{update}->( $self, @args );
+        }
+    );
+
+    return ( $mock, \@calls );
+}
+
+=head2 ensure_supply_tables
+
+  ensure_supply_tables();
+
+Creates the plugin's supply tables by calling
+C<Koha::Plugin::Com::OpenFifth::Libris::Supply::Store-E<gt>ensure_tables> when that
+module can be loaded, and does nothing otherwise, so tests that call it keep working
+before the Store exists. C<CREATE TABLE> commits implicitly: call it before C<txn_begin>.
+
+=cut
+
+sub ensure_supply_tables {
+    my $store = 'Koha::Plugin::Com::OpenFifth::Libris::Supply::Store';
+    return unless eval "require $store; 1";    ## no critic (ProhibitStringyEval)
+    $store->ensure_tables;
+    return;
 }
 
 1;

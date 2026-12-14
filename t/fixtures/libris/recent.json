@@ -1,0 +1,131 @@
+{
+   "count" : 3,
+   "ill_requests" : [
+      {
+         "active_library" : "Tst",
+         "author" : "Testsson, Test",
+         "bib_id" : "BIB9101",
+         "delivery_type" : "",
+         "delivery_type_code" : "",
+         "end_user" : {
+            "email" : "test@example.org",
+            "first_name" : "Test",
+            "last_name" : "Testsson",
+            "library_card" : "TESTCARD1"
+         },
+         "imprint" : "",
+         "isbn_issn" : "9780000000001",
+         "last_modified" : "2026-11-30 10:00:00",
+         "lf_number" : 9101,
+         "media_type" : "Lån",
+         "message" : "",
+         "place_of_publication" : "",
+         "processing_time" : "",
+         "processing_time_code" : "",
+         "receiving_library" : {
+            "library_code" : "Zzz",
+            "name" : "Testbib"
+         },
+         "recipients" : [
+            {
+               "is_active_library" : 1,
+               "library_code" : "Zzz",
+               "library_id" : 1,
+               "location" : "Hylla"
+            }
+         ],
+         "request_id" : "Tst-9101",
+         "request_type" : "Lån",
+         "requesting_library" : "Tst",
+         "status" : "Uteliggande",
+         "title" : "Testtitel 9101",
+         "user_id" : "TESTCARD1",
+         "xstatus" : "Ny",
+         "year" : "2020"
+      },
+      {
+         "active_library" : "Tst",
+         "author" : "Testsson, Test",
+         "bib_id" : "BIB9103",
+         "delivery_type" : "",
+         "delivery_type_code" : "",
+         "end_user" : {
+            "email" : "test@example.org",
+            "first_name" : "Test",
+            "last_name" : "Testsson",
+            "library_card" : "TESTCARD1"
+         },
+         "imprint" : "",
+         "isbn_issn" : "9780000000001",
+         "last_modified" : "2026-11-30 10:00:00",
+         "lf_number" : 9103,
+         "media_type" : "Lån",
+         "message" : "",
+         "place_of_publication" : "",
+         "processing_time" : "",
+         "processing_time_code" : "",
+         "receiving_library" : {
+            "library_code" : "Zzz",
+            "name" : "Testbib"
+         },
+         "recipients" : [
+            {
+               "is_active_library" : 1,
+               "library_code" : "Zzz",
+               "library_id" : 1,
+               "location" : "Hylla"
+            }
+         ],
+         "request_id" : "Tst-9103",
+         "request_type" : "Lån",
+         "requesting_library" : "Tst",
+         "status" : "Läst",
+         "title" : "Testtitel 9103",
+         "user_id" : "TESTCARD1",
+         "xstatus" : "Ny",
+         "year" : "2020"
+      },
+      {
+         "active_library" : "Tst",
+         "author" : "Testsson, Test",
+         "bib_id" : "BIB9104",
+         "delivery_type" : "",
+         "delivery_type_code" : "",
+         "end_user" : {
+            "email" : "test@example.org",
+            "first_name" : "Test",
+            "last_name" : "Testsson",
+            "library_card" : "TESTCARD1"
+         },
+         "imprint" : "",
+         "isbn_issn" : "9780000000001",
+         "last_modified" : "2026-11-30 10:00:00",
+         "lf_number" : 9104,
+         "media_type" : "Lån",
+         "message" : "",
+         "place_of_publication" : "",
+         "processing_time" : "",
+         "processing_time_code" : "",
+         "receiving_library" : {
+            "library_code" : "Zzz",
+            "name" : "Testbib"
+         },
+         "recipients" : [
+            {
+               "is_active_library" : 1,
+               "library_code" : "Zzz",
+               "library_id" : 1,
+               "location" : "Hylla"
+            }
+         ],
+         "request_id" : "Tst-9104",
+         "request_type" : "Lån",
+         "requesting_library" : "Tst",
+         "status" : "Avbeställd",
+         "title" : "Testtitel 9104",
+         "user_id" : "TESTCARD1",
+         "xstatus" : "Ny",
+         "year" : "2020"
+      }
+   ]
+}
