@@ -65,6 +65,9 @@ our $VERSION = '1.0.0';
 # Settings that are too structured for a simple form field; edited as JSON
 our @ADVANCED_KEYS = qw( subfields_for_942 reminders );
 
+# Settings a library (sigil) can have its own value for
+our @SIGIL_SETTINGS = qw( ill_branch ill_itemtype ill_closed_itemtype ill_callnumber );
+
 our $metadata = {
     # NOTE: 'name' must match the backend name stored in illrequests.backend
     # ('Libris'), as Koha::ILL::Request looks the backend plugin up by it, so it can not be
@@ -257,7 +260,12 @@ sub configure {
     my $template = $self->get_template( { file => 'configure.tt' } );
     my @fields   = map { +{ %$_, value => $self->_field_value( $_, $config ) } } @{ $self->config_fields };
     # The keys are never sent to the browser
-    my @libs = map { +{ sigil => $_, changed => $changed->{libraries}{$_} } } sort keys %{ $config->{libraries} || {} };
+    my @libs;
+    foreach my $sigil ( sort keys %{ $config->{libraries} || {} } ) {
+        my %library = %{ $config->{libraries}{$sigil} };
+        delete $library{libris_key};
+        push @libs, { %library, sigil => $sigil, changed => $changed->{libraries}{$sigil} };
+    }
 
     $template->param(
         fields      => \@fields,
@@ -268,8 +276,8 @@ sub configure {
         messages    => \@messages,
         errors      => \@errors,
         warnings    => $self->environment_warnings,
-        itemtypes   => scalar Koha::ItemTypes->search( {}, { order_by => 'itemtype' } ),
-        branches    => scalar Koha::Libraries->search( {}, { order_by => 'branchcode' } ),
+        itemtypes   => [ Koha::ItemTypes->search( {}, { order_by => 'itemtype' } )->as_list ],
+        branches    => [ Koha::Libraries->search( {}, { order_by => 'branchcode' } )->as_list ],
         categories  => scalar Koha::Patron::Categories->search( {}, { order_by => 'categorycode' } ),
         notforloans => [ Koha::AuthorisedValues->search( { category => 'NOT_LOAN' } )->as_list ],
         debit_types => scalar Koha::Account::DebitTypes->search( { archived => 0 }, { order_by => 'code' } ),
@@ -445,6 +453,8 @@ sub changed_settings {
         if ( !$old ) { $changed->{libraries}{$sigil} = 'new' }
         elsif ( ( $old->{libris_key} // '' ) ne ( $after->{libraries}{$sigil}{libris_key} // '' ) ) {
             $changed->{libraries}{$sigil} = 'key';
+        } elsif ( grep { ( $old->{$_} // '' ) ne ( $after->{libraries}{$sigil}{$_} // '' ) } @SIGIL_SETTINGS ) {
+            $changed->{libraries}{$sigil} = 'settings';
         }
     }
     my $json = JSON->new->canonical;
@@ -498,6 +508,7 @@ sub _config_from_cgi {
 
     my @sigils = $cgi->multi_param('lib_sigil');
     my @keys   = $cgi->multi_param('lib_key');
+    my %values = map { $_ => [ $cgi->multi_param("lib_$_") ] } @SIGIL_SETTINGS;
     foreach my $i ( 0 .. $#sigils ) {
         my ( $sigil, $key ) = ( $sigils[$i] // '', $keys[$i] // '' );
         $sigil =~ s/^\s+|\s+$//g;
@@ -506,7 +517,18 @@ sub _config_from_cgi {
         # The saved keys are never shown, so an empty key for a saved sigil means "keep it"
         $key = $existing->{libraries}{$sigil}{libris_key} // '' if $key eq '' && $sigil ne '';
         return { _error => 'Every library needs both a sigil and a Libris API key' } if $sigil eq '' || $key eq '';
-        $config->{libraries}{$sigil} = { libris_key => $key };
+        my $library = { libris_key => $key };
+        foreach my $setting (@SIGIL_SETTINGS) {
+            # A setting that is not on the form at all keeps its saved value
+            my $value =
+                  @{ $values{$setting} }
+                ? $values{$setting}[$i]
+                : $existing->{libraries}{$sigil}{$setting};
+            $value //= '';
+            $value =~ s/^\s+|\s+$//g;
+            $library->{$setting} = $value if $value ne '';
+        }
+        $config->{libraries}{$sigil} = $library;
     }
     return { _error => 'At least one library (sigil and key) is required' } unless $config->{libraries};
 
@@ -827,6 +849,7 @@ sub insert_or_update_attributes {
 
     my $a = $illrequest->extended_attributes;
     while (my $attr = $a->next) {
+    next if $attr->type eq 'libris_sigil';    # ours, not part of the data from Libris
     $existing{$attr->type} = 0;
     }
 
@@ -914,6 +937,43 @@ sub insert_or_update_attribute {
 }
 
 
+=head3 config_for_sigil
+
+    my $sigil_config = config_for_sigil( $config, $sigil );
+
+A copy of the configuration as it applies to one library: C<libris_sigil> and
+C<libris_key> are set, and the settings in C<@SIGIL_SETTINGS> that the library
+has a value for replace the general ones.
+
+=cut
+
+sub config_for_sigil {
+    my ( $config, $sigil ) = @_;
+    my $library = $config->{libraries}{$sigil} || {};
+    my %c       = ( %$config, libris_sigil => $sigil, libris_key => $library->{libris_key} );
+    foreach my $key (@SIGIL_SETTINGS) {
+        $c{$key} = $library->{$key} if defined $library->{$key} && $library->{$key} ne '';
+    }
+    return \%c;
+}
+
+=head3 sigil_for_request
+
+The configured sigil a request belongs to, or nothing. Requests that are older
+than the C<libris_sigil> attribute have our sigil in C<requesting_library>, if
+we placed them.
+
+=cut
+
+sub sigil_for_request {
+    my ( $config, $request ) = @_;
+    foreach my $type (qw( libris_sigil requesting_library )) {
+        my $attribute = $request->extended_attributes->find( { type => $type } ) or next;
+        return $attribute->value if $config->{libraries}{ $attribute->value };
+    }
+    return;
+}
+
 =head3 fetch_request
 
   my $req = fetch_request( $config, $sigil, $orderid );
@@ -927,9 +987,8 @@ mistaken for "no such request".
 
 sub fetch_request {
     my ( $config, $sigil, $orderid ) = @_;
-    my $key = $config->{libraries}{$sigil}{libris_key} or return;
-    my %c = ( %$config, libris_sigil => $sigil, libris_key => $key );
-    my $data = get_data( \%c, "illrequests/__sigil__/$orderid" );
+    $config->{libraries}{$sigil}{libris_key} or return;
+    my $data = get_data( config_for_sigil( $config, $sigil ), "illrequests/__sigil__/$orderid" );
     return unless $data->{count};
     return $data->{ill_requests}->[0];
 }
@@ -1090,8 +1149,8 @@ sub migrate_from_bm {
                 insert_or_update_attribute( $illrequest, 'date_received', "" . $item->dateaccessioned );
             }
 
-            $item->itype( $config->{ill_itemtype} )->store
-                if $config->{ill_itemtype} && $item->itype ne $config->{ill_itemtype};
+            my $wanted = config_for_sigil( $config, $sigil )->{ill_itemtype};
+            $item->itype($wanted)->store if $wanted && $item->itype ne $wanted;
             } );
             1;
         };
@@ -1796,7 +1855,17 @@ sub close {
         };
     }
     my $ill_config = load_config();
+    my $sigil      = sigil_for_request( $ill_config, $request );
+    my $own_config = $sigil ? config_for_sigil( $ill_config, $sigil ) : $ill_config;
     my $sg = Koha::Plugin::Com::OpenFifth::Libris::status_graph();
+
+    # Which item types are ILL ones, and what each becomes when closed. Any library's counts,
+    # so an item is still cleaned up if the sigil is not known. The request's own settings are
+    # added last, so they win
+    my %closed_itemtype;
+    foreach my $c ( $ill_config, ( map { config_for_sigil( $ill_config, $_ ) } sort keys %{ $ill_config->{libraries} || {} } ), $own_config ) {
+        $closed_itemtype{ $c->{ill_itemtype} } = $c->{ill_closed_itemtype} if $c->{ill_itemtype};
+    }
 
     # Remove any holds (If we are clsoing a request that was never picked up there
     # should be a hold. If we are closing a request that has been on loan to a patron
@@ -1808,13 +1877,12 @@ sub close {
 
     # Update and delete the items connected to the the biblio connected to the request
     # (There should only be one item, but we do a loop to be on the safe side)
-    my $ill_closed_itemtype = $ill_config->{ 'ill_closed_itemtype' };
     my $items = Koha::Items->search({ biblionumber => $request->biblio_id });
     my $all_deleted = 1;
     while ( my $item = $items->next ) {
-        if ($item->itype eq $ill_config->{ 'ill_itemtype' }) {
+        if ( exists $closed_itemtype{ $item->itype // '' } ) {
             # Change the itemtype to something that says e.g. "Closed ILL"
-            $item->itype( $ill_closed_itemtype );
+            $item->itype( $closed_itemtype{ $item->itype } );
             # Set the item to "not for loan"
             $item->notforloan( 1 );
             # Remove the barcode (we might ILL the same item with the same barcode later)
@@ -2912,7 +2980,10 @@ if ( $ENV{LIBRIS_DEBUG} ) { warn Dumper $params; }
         $request->orderid(        $params->{other}->{orderid} );
         $request->borrowernumber( $params->{other}->{borrowernumber} );
         $request->biblio_id(      $other->{biblio_id} );
-        $request->branchcode(     $ill_config->{ 'ill_branch' } );
+        # With several libraries it is not known which one this is, so the general ILL branch is used
+        my @libraries = keys %{ $ill_config->{libraries} || {} };
+        my $branch_config = @libraries == 1 ? config_for_sigil( $ill_config, $libraries[0] ) : $ill_config;
+        $request->branchcode(     $branch_config->{ 'ill_branch' } );
         $request->status(         'IN_UTEL' );
         $request->placed(         DateTime->now);
         $request->medium(         $params->{other}->{medium} );

@@ -79,7 +79,7 @@ sub config_for_sigil {
     my ( $self, $sigil, $config ) = @_;
     $config ||= Koha::Plugin::Com::OpenFifth::Libris::load_config();
     $sigil or die "No sigil given\n";
-    my %c = ( %$config, libris_sigil => $sigil, libris_key => $config->{libraries}{$sigil}{libris_key} );
+    my %c = %{ Koha::Plugin::Com::OpenFifth::Libris::config_for_sigil( $config, $sigil ) };
     foreach my $key (qw( libris_sigil libris_key unknown_patron unknown_biblio )) {
         die "You need to define '$key' in the Libris plugin configuration! See 'docs/config.pod' for details.\n"
             unless $c{$key};
@@ -333,6 +333,7 @@ sub _process_request {
 
         # Update the attributes
         Koha::Plugin::Com::OpenFifth::Libris::insert_or_update_attributes( $old_illrequest, $req );
+        _record_sigil( $old_illrequest, $ill_config );
 
         # Check if there is a reserve, if not add one (only for Inlån and loans, not copies)
         if ( ( $is_inlan && $is_inlan == 1 ) && $req->{'media_type'} eq 'Lån' ) {
@@ -415,6 +416,7 @@ sub _process_request {
 
         # Add attributes
         Koha::Plugin::Com::OpenFifth::Libris::insert_or_update_attributes( $illrequest, $req );
+        _record_sigil( $illrequest, $ill_config );
 
         # Add a hold, but only for Inlån and for loans, not copies
         if ( $is_inlan && $is_inlan == 1 && $req->{'media_type'} eq 'Lån' ) {
@@ -445,6 +447,15 @@ sub _process_request {
         }
     }
 
+    return;
+}
+
+# Which of our libraries the request belongs to, for its settings later on. Kept as it was
+# first recorded
+sub _record_sigil {
+    my ( $request, $ill_config ) = @_;
+    return if $request->extended_attributes->find( { type => 'libris_sigil' } );
+    Koha::Plugin::Com::OpenFifth::Libris::insert_or_update_attribute( $request, 'libris_sigil', $ill_config->{libris_sigil} );
     return;
 }
 

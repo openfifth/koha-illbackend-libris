@@ -1,4 +1,25 @@
 [% USE raw %]
+[% BLOCK libris_lib_settings %]
+<td>
+    <select name="lib_ill_branch" aria-label="ILL branch">
+        <option value=""></option>
+        [% FOREACH b IN branches %]<option value="[% b.branchcode | html %]"[% IF b.branchcode == lib.ill_branch %] selected[% END %]>[% b.branchname | html %] ([% b.branchcode | html %])</option>[% END %]
+    </select>
+</td>
+<td>
+    <select name="lib_ill_itemtype" aria-label="ILL item type">
+        <option value=""></option>
+        [% FOREACH i IN itemtypes %]<option value="[% i.itemtype | html %]"[% IF i.itemtype == lib.ill_itemtype %] selected[% END %]>[% i.itemtype | html %] ([% i.description | html %])</option>[% END %]
+    </select>
+</td>
+<td>
+    <select name="lib_ill_closed_itemtype" aria-label="Closed ILL item type">
+        <option value=""></option>
+        [% FOREACH i IN itemtypes %]<option value="[% i.itemtype | html %]"[% IF i.itemtype == lib.ill_closed_itemtype %] selected[% END %]>[% i.itemtype | html %] ([% i.description | html %])</option>[% END %]
+    </select>
+</td>
+<td><input type="text" name="lib_ill_callnumber" value="[% lib.ill_callnumber | html %]" size="20" aria-label="Call number" /></td>
+[% END %]
 [% INCLUDE 'doc-head-open.inc' %]
 <title>Koha: Libris ILL backend: Configuration</title>
 [% INCLUDE 'doc-head-close.inc' %]
@@ -39,15 +60,17 @@
             <p>
                 One row for each Libris sigil (case sensitive), with the API key from Libris.
                 Saved keys are stored encrypted and are never shown again: leave the key empty to
-                keep the saved one, or type a new key to replace it.
+                keep the saved one, or type a new key to replace it. The other columns are only
+                needed where a library differs from the settings below: leave them empty to use those.
             </p>
             <table class="table table-condensed" style="width: auto;" id="libris_libraries">
-                <thead><tr><th>Sigil</th><th>Libris API key</th><th></th></tr></thead>
+                <thead><tr><th>Sigil</th><th>Libris API key</th><th>ILL branch</th><th>ILL item type</th><th>Closed ILL item type</th><th>Call number</th><th></th></tr></thead>
                 <tbody>
                 [% FOREACH l IN libraries %]
                     <tr>
-                        <td><input type="text" name="lib_sigil" value="[% l.sigil | html %]" size="10" readonly="readonly" />[% IF l.changed %] <span class="badge text-bg-warning">[% l.changed == 'new' ? 'Added by the import' : 'Key changed by the import' %]</span>[% END %]</td>
+                        <td><input type="text" name="lib_sigil" value="[% l.sigil | html %]" size="10" readonly="readonly" />[% IF l.changed %] <span class="badge text-bg-warning">[% l.changed == 'new' ? 'Added by the import' : l.changed == 'key' ? 'Key changed by the import' : 'Changed by the import' %]</span>[% END %]</td>
                         <td><input type="password" name="lib_key" value="" size="50" autocomplete="new-password" placeholder="Saved: leave empty to keep" /></td>
+                        [% PROCESS libris_lib_settings lib = l %]
                         <td><button type="button" class="btn btn-default btn-sm libris_remove_lib"><i class="fa fa-trash"></i> Remove</button></td>
                     </tr>
                 [% END %]
@@ -58,6 +81,7 @@
                 <tr>
                     <td><input type="text" name="lib_sigil" value="" size="10" /></td>
                     <td><input type="password" name="lib_key" value="" size="50" autocomplete="new-password" /></td>
+                    [% PROCESS libris_lib_settings lib = {} %]
                     <td><button type="button" class="btn btn-default btn-sm libris_remove_lib"><i class="fa fa-trash"></i> Remove</button></td>
                 </tr>
             </template>
@@ -74,7 +98,7 @@
                         if (!button) return;
                         // An empty row is not saved, so the library is removed when the form is saved
                         var row = button.closest('tr');
-                        row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+                        row.querySelectorAll('input, select').forEach(function (i) { i.value = ''; });
                         row.style.display = 'none';
                     });
                 });

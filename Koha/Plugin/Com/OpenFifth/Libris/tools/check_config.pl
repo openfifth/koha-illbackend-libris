@@ -18,7 +18,7 @@ my $config = Koha::Plugin::Com::OpenFifth::Libris::load_config();
 my $checked_config = { %$config };    # a copy, since checked keys are deleted from it
 
 # The API keys are not printed
-my $shown = { %$config, libraries => { map { $_ => { libris_key => '********' } } keys %{ $config->{libraries} || {} } } };
+my $shown = { %$config, libraries => { map { $_ => { %{ $config->{libraries}{$_} }, libris_key => '********' } } keys %{ $config->{libraries} || {} } } };
 say Dumper $shown;
 
 # Patrons

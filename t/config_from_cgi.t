@@ -12,7 +12,7 @@ configuration form into the stored config hash.
 use Modern::Perl;
 use utf8;
 use CGI;
-use Test::More tests => 24;
+use Test::More tests => 28;
 use lib ".";
 
 BEGIN { use_ok('Koha::Plugin::Com::OpenFifth::Libris'); }
@@ -90,3 +90,30 @@ like( $class->_config_from_cgi($bad)->{_error}, qr/sigil and a Libris API key/, 
 my $nolib = CGI->new;
 $nolib->param( cfg_unknown_patron => 'x' );
 like( $class->_config_from_cgi($nolib)->{_error}, qr/must be a number/, 'A non-numeric int is an error' );
+
+# Settings of one library
+my $per = CGI->new;
+$per->param( lib_sigil               => 'Abc', 'Def' );
+$per->param( lib_key                 => 'k1',  'k2' );
+$per->param( lib_ill_branch          => 'B1',  '' );
+$per->param( lib_ill_itemtype        => 'T1',  '' );
+$per->param( lib_ill_closed_itemtype => 'T1X', '' );
+$per->param( lib_ill_callnumber      => ' Call, one ', '' );
+my $libs = $class->_config_from_cgi($per)->{libraries};
+is_deeply(
+    $libs->{Abc},
+    { libris_key => 'k1', ill_branch => 'B1', ill_itemtype => 'T1', ill_closed_itemtype => 'T1X', ill_callnumber => 'Call, one' },
+    'The settings of a library are saved with it'
+);
+is_deeply( $libs->{Def}, { libris_key => 'k2' }, '... and empty ones left out' );
+
+my $saved = { libraries => { Abc => { libris_key => 'saved', ill_itemtype => 'OLD' } } };
+my $cleared = CGI->new;
+$cleared->param( lib_sigil        => 'Abc' );
+$cleared->param( lib_key          => '' );
+$cleared->param( lib_ill_itemtype => '' );
+is_deeply( $class->_config_from_cgi( $cleared, $saved )->{libraries}{Abc}, { libris_key => 'saved' }, 'Emptying a field clears it' );
+my $absent = CGI->new;
+$absent->param( lib_sigil => 'Abc' );
+$absent->param( lib_key   => '' );
+is( $class->_config_from_cgi( $absent, $saved )->{libraries}{Abc}{ill_itemtype}, 'OLD', 'A field that is not on the form is kept' );

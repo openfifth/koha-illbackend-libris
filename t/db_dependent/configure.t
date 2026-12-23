@@ -188,5 +188,14 @@ like( "@warnings", qr/Libris ILL backend: .*bm_librisill/, 'Leftovers are writte
 ok( $plugin->retrieve_data('last_upgraded'), 'upgrade records when it ran' );
 ok( $plugin->uninstall,                      'uninstall succeeds' );
 
+# --- The settings of each library
+my $lib_type = $builder->build_object( { class => 'Koha::ItemTypes' } )->itemtype;
+$p = configure(
+    op                 => 'cud-save', lib_sigil => ['Tst'], lib_key => ['k'], lib_ill_itemtype => [$lib_type],
+    lib_ill_callnumber => ['Fjärr, Tst'], advanced => '{}'
+);
+is( plugin()->get_config->{libraries}{Tst}{ill_itemtype}, $lib_type, 'The item type of a library is saved' );
+is( $p->{libraries}[0]{ill_itemtype}, $lib_type, '... and given back to the page' );
+
 $schema->storage->txn_rollback;
 done_testing();

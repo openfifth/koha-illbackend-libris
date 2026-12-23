@@ -68,6 +68,13 @@ of the plugin are encrypted the first time the configuration page is opened.
 
 =head3 Records, items and partner libraries
 
+Each library (sigil) can have its own B<ILL branch>, B<ILL item type>,
+B<Closed ILL item type> and B<Call number>, set in the columns next to its key
+(C<ill_branch>, C<ill_itemtype>, C<ill_closed_itemtype> and C<ill_callnumber>
+under the sigil in C<libraries> in the YAML file). Where a library has none, the
+general setting below is used. A request made by hand can not be told apart when
+there is more than one library, so it gets the general B<ILL branch>.
+
 =over 4
 
 =item * B<ILL branch> (C<ill_branch>) - the library that data about partner

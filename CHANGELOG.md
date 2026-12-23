@@ -12,6 +12,10 @@ along with the comparison links — do not edit the heading or the links by hand
 
 ## [Unreleased]
 
+### Added
+
+- Each library (sigil) can have its own ILL branch, ILL item type, closed ILL item type and call number, on the configuration page or under `libraries` in the legacy configuration file. Requests record their sigil as the `libris_sigil` attribute.
+
 ### Changed
 
 - The backend is now a Koha ILL backend plugin (`Koha::Plugin::Com::OpenFifth::Libris`) for Koha 25.11 and newer, installed as a .kpz. The old `Base.pm` backend remains on the `master` branch for older Koha. The backend is still named `Libris`, so existing requests keep working, and the plugin takes precedence over a leftover old backend.
