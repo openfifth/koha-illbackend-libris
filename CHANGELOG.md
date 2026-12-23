@@ -12,6 +12,8 @@ along with the comparison links — do not edit the heading or the links by hand
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-23
+
 ### Added
 
 - `update_lastseen_for_articlecopies` setting: receiving an article copy records the patron as active (as on the `update-lastseen` branch).
@@ -69,4 +71,5 @@ along with the comparison links — do not edit the heading or the links by hand
 - `check_request.pl` sent no API key with the plugin configuration, and `check_config.pl` printed the API keys.
 - A lock that could not be created was reported as "already running".
 
-[Unreleased]: https://github.com/openfifth/koha-illbackend-libris/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/openfifth/koha-illbackend-libris/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/openfifth/koha-illbackend-libris/releases/tag/v1.0.1
