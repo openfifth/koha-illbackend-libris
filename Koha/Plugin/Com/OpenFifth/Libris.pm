@@ -397,6 +397,7 @@ sub config_fields {
         { name => 'partner_code',          type => 'category', label => 'Partner library category',    help => 'Patron category that lending libraries are added to.' },
         { name => 'update_library_data',   type => 'bool', default => 0,     label => 'Update library data',         help => 'Update saved partner library patrons when data is fetched again.' },
         { name => 'close_article_request_on_receive', type => 'bool', default => 0, label => 'Close article requests on receive', help => 'Close (delete record and item, anonymise request) immediately when an article/copy is received.' },
+        { name => 'update_lastseen_for_articlecopies', type => 'bool', default => 0, label => 'Article copies update "last seen"', help => 'Record the patron as active when an article/copy is received for them. Koha only does so if "article" is selected in the TrackLastPatronActivityTriggers preference.' },
         { name => 'delete_article_request_on_close',  type => 'bool', default => 0, label => 'Delete article requests on close',  help => 'Delete the whole request when a Kopia request is closed. Irreversible.' },
         { name => 'close_on_return',       type => 'bool', default => 1,     label => 'Close requests when returned', help => 'Yes (the default when not set): when the patron returns a loan the request is closed at once (anonymised, item and record deleted). No: it stops at Återlämnad and stays in the ILL list, with the item in the catalogue, until staff press Avsluta. Use No if items must be sent back to the lending library before they are removed.' },
         { name => 'patron_id_field',       type => 'text', default => 'cardnumber',     label => 'Patron identifier field',     help => 'Borrower field matched against the Libris user_id (default: cardnumber).' },
@@ -2126,6 +2127,9 @@ sub receive {
         } else {
 
             ## This is an article/copy
+
+            # The patron may never visit for a copy, so this can be their only sign of activity
+            $patron->update_lastseen('article') if $ill_config->{'update_lastseen_for_articlecopies'};
 
             if ( $ill_config->{ 'close_article_request_on_receive' } && $ill_config->{ 'close_article_request_on_receive' } == 1 ) {
                 # Mark the request as "done"

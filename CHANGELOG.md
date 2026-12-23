@@ -14,6 +14,7 @@ along with the comparison links — do not edit the heading or the links by hand
 
 ### Added
 
+- `update_lastseen_for_articlecopies` setting: receiving an article copy records the patron as active (as on the `update-lastseen` branch).
 - Each library (sigil) can have its own ILL branch, ILL item type, closed ILL item type and call number, on the configuration page or under `libraries` in the legacy configuration file. Requests record their sigil as the `libris_sigil` attribute.
 
 ### Changed

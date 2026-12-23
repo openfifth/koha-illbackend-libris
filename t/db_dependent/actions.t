@@ -238,6 +238,34 @@ $plugin->receive(
 );
 is( Koha::ILL::Requests->find( $copy->id )->status, 'IN_ANK', 'A received copy is IN_ANK (it is closed later)' );
 
+# The patron's "last seen" for article copies, when the library asks for it
+{
+    my @seen;
+    my $patrons = Test::MockModule->new('Koha::Patron');
+    $patrons->redefine( update_lastseen => sub { push @seen, [ $_[0]->borrowernumber, $_[1] ] } );
+
+    my $receive = sub {
+        my ( $setting, $type ) = @_;
+        libris_config( { close_article_request_on_receive => 0, update_lastseen_for_articlecopies => $setting } );
+        @seen = ();
+        my ( $request ) = make_request( 'IN_UTEL', { media_type => $type }, { medium => $type } );
+        $plugin->receive(
+            {
+                request => $request,
+                other   => { stage => 'receive', type => $type, borrowernumber => $request->borrowernumber, active_library => 'Tst' }
+            }
+        );
+        return $request;
+    };
+
+    my $seen_request = $receive->( 1, 'Kopia' );
+    is_deeply( \@seen, [ [ $seen_request->borrowernumber, 'article' ] ], 'Receiving a copy records the patron as active' );
+    $receive->( 0, 'Kopia' );
+    is_deeply( \@seen, [], '... unless that is switched off' );
+    $receive->( 1, 'Lån' );
+    is_deeply( \@seen, [], '... and not for a loan' );
+}
+
 $config = libris_config( { close_article_request_on_receive => 1 } );
 my ( $copy2, undef, $copy2_biblio ) = make_request( 'IN_UTEL', { media_type => 'Kopia' }, { medium => 'Kopia' } );
 t::lib::Mocks::mock_preference(

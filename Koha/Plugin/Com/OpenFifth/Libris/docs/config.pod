@@ -162,6 +162,12 @@ closed when the setting is changed back to Yes.
 Yes: a request for a copy (an article, medium "Kopia") is closed as soon as it
 is received. No (default): staff close it later, with "Avsluta".
 
+=item * B<Article copies update "last seen">
+(C<update_lastseen_for_articlecopies>) - Yes: receiving an article copy records
+the patron as active, so someone who only orders copies is not taken for
+inactive. Koha only does this if C<article> is selected in the
+B<TrackLastPatronActivityTriggers> preference. No (default): it is not recorded.
+
 =item * B<Delete article requests on close> (C<delete_article_request_on_close>) -
 Yes: when a request for a copy is closed the whole request is deleted, not only
 anonymised. Deleted requests can not be recovered, so use it with care.
