@@ -40,7 +40,7 @@ function main() {
     // Derive owner/repo from the origin remote (handles SSH and HTTPS forms).
     let slug;
     try {
-        const url = execFileSync("git", ["remote", "get-url", "origin"], {
+        const url = execFileSync("git", ["remote", "get-url", process.env.RELEASE_REMOTE || "origin"], {
             encoding: "utf8",
         }).trim();
         const m = url.match(/github\.com[:/]([^/]+)\/(.+?)(?:\.git)?$/);

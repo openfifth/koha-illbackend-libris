@@ -8,14 +8,18 @@ function run(cmd) {
     return execSync(cmd, { encoding: 'utf8' }).trim();
 }
 
+// A fork releases from its own branch and remote: RELEASE_BRANCH and RELEASE_REMOTE
+const releaseBranch = process.env.RELEASE_BRANCH || 'main';
+const releaseRemote = process.env.RELEASE_REMOTE || 'origin';
+
 function fail(message) {
     console.error(`Error: ${message}`);
     process.exit(1);
 }
 
 const branch = run('git rev-parse --abbrev-ref HEAD');
-if (branch !== 'main') {
-    fail(`releases must be run from 'main' (currently on '${branch}').`);
+if (branch !== releaseBranch) {
+    fail(`releases must be run from '${releaseBranch}' (currently on '${branch}'). Set RELEASE_BRANCH to release from another branch.`);
 }
 
 const status = run('git status --porcelain');
@@ -24,15 +28,15 @@ if (status) {
 }
 
 try {
-    run('git fetch origin main --quiet');
+    run(`git fetch ${releaseRemote} ${releaseBranch} --quiet`);
 } catch (e) {
-    fail(`could not fetch 'origin/main': ${e.message}`);
+    fail(`could not fetch '${releaseRemote}/${releaseBranch}': ${e.message}`);
 }
 
 try {
-    run('git merge-base --is-ancestor origin/main main');
+    run(`git merge-base --is-ancestor ${releaseRemote}/${releaseBranch} ${releaseBranch}`);
 } catch (e) {
-    fail("local 'main' is behind (or has diverged from) 'origin/main'. Pull/rebase before releasing.");
+    fail(`local '${releaseBranch}' is behind (or has diverged from) '${releaseRemote}/${releaseBranch}'. Pull/rebase before releasing.`);
 }
 
-console.log("✓ Release preflight checks passed (on main, clean tree, not behind origin).");
+console.log(`✓ Release preflight checks passed (on ${releaseBranch}, clean tree, not behind ${releaseRemote}).`);

@@ -76,6 +76,16 @@ version in `package.json` and in `$VERSION` in the plugin, promotes `[Unreleased
 in `CHANGELOG.md` to a dated section, commits, tags `vX.Y.Z` and pushes with the
 tag. The workflow builds the `.kpz` from the tag.
 
+A fork can release from its own branch and remote, for example while a pull request
+is waiting upstream:
+
+```bash
+RELEASE_BRANCH=plugin-backend RELEASE_REMOTE=openfifth npm run release:patch
+```
+
+Keep to plain `X.Y.Z` versions. Koha does not read suffixes as semver does: it
+takes `1.0.0-1` to be newer than `1.0.0`, and `1.0.0-of1` to be the same.
+
 `npm run version:patch|minor|major` only bumps the version, without committing.
 
 The old `Base.pm` backend (Koha 22.11 to 24.11) lives on the `master` branch and

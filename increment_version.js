@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 console.log('Starting version increment...');
 
@@ -93,6 +94,15 @@ console.log(`Previous version: ${packageJson.previous_version}`);
 console.log(`New version: ${newVersion}`);
 console.log(`Date updated: ${today}`);
 
+function hasTag(tag) {
+    try {
+        execFileSync('git', ['rev-parse', '-q', '--verify', `refs/tags/${tag}`], { stdio: 'ignore' });
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
 function updateChangelog(oldVersion, newVersion, today) {
     const changelogPath = 'CHANGELOG.md';
     if (!fs.existsSync(changelogPath)) {
@@ -124,7 +134,10 @@ function updateChangelog(oldVersion, newVersion, today) {
         const repoBase = linkMatch[1];
         const replacement =
             `[Unreleased]: ${repoBase}/compare/v${newVersion}...HEAD\n` +
-            `[${newVersion}]: ${repoBase}/compare/v${oldVersion}...v${newVersion}`;
+            (hasTag(`v${oldVersion}`)
+                ? `[${newVersion}]: ${repoBase}/compare/v${oldVersion}...v${newVersion}`
+                // Nothing to compare with before the first release
+                : `[${newVersion}]: ${repoBase}/releases/tag/v${newVersion}`);
         changelog = changelog.replace(linkRegex, replacement);
     } else {
         console.log('Warning: Could not find [Unreleased] compare link — links not updated');
