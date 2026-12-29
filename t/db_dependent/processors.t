@@ -160,6 +160,13 @@ is(
     '... keeping OUT for a request we received'
 );
 
+# A request that was migrated to a supply request is not asked for at Libris, with or without --all
+tracked( 'OUT_MIGRATED', 'R7', 'Aaa' );
+@processed = @requested = ();
+eval { $refresh->run( undef, { all => 1, sleep => 0 } ) };
+is( scalar(@requested), 4, 'all => 1 does not ask Libris for an OUT_MIGRATED request' );
+ok( !( grep { $_->[1] eq 'R7' } @requested ), '... R7 is not among them' );
+
 @requested = ();
 eval { $refresh->run( undef, { all => 1, limit => 2, sleep => 0 } ) };
 is( scalar(@requested), 2, 'limit stops after that many requests' );

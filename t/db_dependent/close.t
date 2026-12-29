@@ -91,7 +91,7 @@ like(
     qr/Status ändrad från .* till .*/, 'A comment records the change'
 );
 
-# --- A request to us is closed as OUT_AVSL
+# --- A legacy request to us (not migrated) is still closed as OUT_AVSL
 my ($lending) = make_request( { status => 'OUT_LEV' } );
 close_it($lending);
 is( Koha::ILL::Requests->find( $lending->id )->status, 'OUT_AVSL', 'A request to us is closed as OUT_AVSL' );

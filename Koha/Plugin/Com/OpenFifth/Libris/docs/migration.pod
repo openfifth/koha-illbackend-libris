@@ -7,6 +7,114 @@
 How to move to the Libris ILL backend plugin from the old C<Base.pm> backend
 (Koha 22.11 to 24.11) or from the C<bm_librisill> plugin.
 
+=head2 From 1.x to 2.0
+
+Version 2.0 handles requests to us (C<OUT_>) as supply requests (see
+F<docs/supply.pod>), not as ILL requests. It needs B<Koha 27.05 or later>: that Koha
+has the ILL supply framework. On an older Koha the plugin does not migrate and
+creates no supply tables.
+
+=over 4
+
+=item * B<Upgrade.> When the plugin is upgraded (uploaded again, or when Koha runs
+its upgrade), the open C<OUT_> requests are moved automatically. The supply tables
+are created first. Each open request becomes a supply request, with a partner for
+the requesting library, and the old ILL request is kept with all its attributes and
+gets the status C<OUT_MIGRATED> (Flyttad till Supply requests). The migration
+warns one summary line in the log, without personal data:
+
+  Libris ILL backend: migrated N requests to supply requests, skipped N, errors N
+
+and keeps the counts and the time, shown on the plugin's configuration page. If
+anything was skipped or failed the line says so and points to the tool below; the
+upgrade itself still succeeds. A request is skipped, for example, when it has no
+order number, its sigil is not configured, or it is closed and B<AnonymousPatron> is
+not set. Set that preference before upgrading. The migration runs once, also when
+several Koha processes start on the new version at the same time: one of them
+migrates and writes the summary line.
+
+=item * B<Skipped requests need you.> A request that was skipped stays an open ILL
+request (C<OUT_...>) and B<keeps the end user's data>. It is not a supply request:
+Läst and Svara on it are refused ("Requests to us are handled under Supply
+requests"), and the only thing left to do with it in the ILL request list is the old
+B<Avsluta>, which closes and anonymises it. If its sigil is configured the supply
+poll may meanwhile create a supply request of its own for the same order, so the
+order can show up in both places. Do one of these for every skipped request:
+
+=over 4
+
+=item * fix what the tool reports as the reason (set B<AnonymousPatron>, add the
+sigil to the configuration, run the supply poll first when it says so) and run
+C<tools/migrate_supply.pl --confirm> again. It only takes up what is still open, and
+a request the poll has created in the meantime is linked to the old one, not made
+twice; or
+
+=item * close the old ILL request with Avsluta, when the request is finished anyway.
+The poll does not bring a request back that was closed there.
+
+=back
+
+=item * B<The tool, a dry run first.> Look at what would happen before upgrading,
+preferably on a copy of the database:
+
+  perl Koha/Plugin/Com/OpenFifth/Libris/tools/migrate_supply.pl -v
+  perl Koha/Plugin/Com/OpenFifth/Libris/tools/migrate_supply.pl --confirm
+
+Without C<--confirm> it is a dry run and nothing is written (a dry run through the
+tool still records the plugin version, so a pending migration then needs
+C<--confirm>). C<-v> prints a line per
+request (the ILL request id, order number, result and, for skipped and failed
+ones, the reason; never request data). The last line is C<Totals:>, with the number
+of requests per result: C<migrated> and C<would_migrate>, C<linked> and
+C<would_link> (the request was already a supply request, so it only gets linked to
+the old one), C<linked_closed> and C<would_link_closed> (the same, and it is closed:
+the old ILL request is anonymised), C<skipped> and C<error>. The exit status is 1 if
+any request is an error, 2 on a Koha without the supply framework, otherwise 0. Run
+it once at a time.
+
+The tool sets C<LIBRIS_SKIP_UPGRADE_MIGRATION> before it loads the plugin, so that
+when Koha upgrades the plugin as it is loaded, the upgrade creates the tables but does
+not migrate: only C<--confirm> migrates. The version is recorded all the same, so after a dry run
+that found something to do a later upgrade will not migrate: the pending migration
+needs C<--confirm>.
+
+=item * B<A fresh install is not migrated.> Installing the plugin does not run the
+migration. A site that installs 2.0 as a new plugin but still has open requests from
+1.x needs the tool, with C<--confirm>, once.
+
+=item * B<What is not moved.> Only open requests are. Closed history (C<OUT_AVSL>)
+stays as it is in the ILL request list, and so do the ILL comments of every request:
+they are not copied to the supply request. Libris goes on listing a request for a
+while after it was closed here; the supply poll leaves such an order alone (one line
+in the log at info level, with the sigil and order number) and stores nothing about
+it, so a request closed and anonymised in 1.x does not come back.
+
+=item * B<Uninstalling.> Uninstalling the plugin drops its table, and with it the
+copy of every request to us. A moved request can then no longer be closed: Avsluta
+on the supply request needs that copy, and the old ILL request (C<OUT_MIGRATED>) has
+no Avsluta of its own. The end user's attributes on those old ILL requests would
+stay for good. B<Close the moved requests (Avsluta under Supply requests) before
+uninstalling>, or keep the plugin installed.
+
+=item * B<Rolling back.> Going back to 1.x is only safe before the first supply
+action (Läst, Svara or Avsluta) is taken on a moved request. After that Libris and
+the supply request have moved on, and the old ILL request is out of date. The
+migration leaves behind the old ILL requests, flagged C<OUT_MIGRATED> with their
+attributes untouched, and the supply requests, partners and the plugin's own table;
+a downgrade does not remove them, only uninstalling the plugin drops the table.
+Closed requests migrated as C<linked_closed> were anonymised and can not be restored.
+
+B<Trap:> the Import of 1.x does not know C<OUT_MIGRATED>. If it runs while those rows
+carry that status it treats them as live requests and overwrites their status and
+data. Before downgrading, set each migrated old request back to its C<OUT_> status
+(C<OUT_> plus the native Libris code of its supply request), and do not run the 1.x
+Import in between.
+
+=back
+
+Update local reports and C<ILLHiddenRequestStatuses> (add C<OUT_MIGRATED>), see
+F<docs/config.pod>, and add the supply poll to the crontab, see F<docs/cron.pod>.
+
 =head2 What happens if the old backend is still installed
 
 Koha looks for a backend plugin before it looks in the old
@@ -36,7 +144,7 @@ of these as long as they are present.
 
 =over 4
 
-=item 1. Install the plugin and enable it (Koha 25.11 or newer).
+=item 1. Install the plugin and enable it (Koha 27.05 or newer).
 
 =item 2. Open the plugin's configuration page and press "Import legacy backend
 configuration". This reads the YAML file named in koha-conf.xml and saves it as

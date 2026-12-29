@@ -5,7 +5,7 @@
 =head1 process_requests
 
 Creating and updating Koha ILL requests from the data the Libris API returns:
-requests we place (IN_) and requests we receive (OUT_).
+requests we place (IN_). Requests we receive (OUT_) are the supply driver's and are skipped.
 
 =cut
 
@@ -18,6 +18,7 @@ use t::lib::TestBuilder;
 use Koha::Database;
 use Koha::Holds;
 use Koha::ILL::Comments;
+use Koha::ILL::Request::Attribute;
 use Koha::ILL::Requests;
 use Koha::Items;
 use Koha::Patrons;
@@ -111,10 +112,12 @@ process(
 );
 is( request('9005')->status, 'IN_UTEL', 'direction => IN overrides what the data says' );
 
-# --- A request we received (OUT_): the receiving library becomes a patron, no hold
+# --- A request to us (OUT_) is the supply driver's: nothing is written here
+my @library_lookups;
 my $libris = Test::MockModule->new('Koha::Plugin::Com::OpenFifth::Libris');
 $libris->redefine(
     get_data => sub {
+        push @library_lookups, [@_];
         return {
             libraries => [
                 { name => 'Testbib', address1 => 'Gatan 1', address2 => 'Hus', city => 'Stad', zip_code => '12345' }
@@ -131,32 +134,68 @@ my $to_us    = sub {
         }
     );
 };
+my ( $requests_before, $biblios_before_out, $patrons_before ) =
+    ( Koha::ILL::Requests->search->count, Koha::Biblios->search->count, Koha::Patrons->search->count );
 process( $to_us->(), { mode => 'recent' } );
-my $out = request('9006');
-is( $out->status, 'OUT_UTEL', 'A request for us to fill is OUT_ (an empty bib_id gives a minimal record)' );
-my $library = Koha::Patrons->find( { cardnumber => $lib_code } );
-ok( $library, 'The receiving library is added as a patron' );
-is( $library->categorycode, $config->{partner_code}, '... in the partner category' );
-is( $library->surname,      'Testbib',               '... named after the library' );
-is(
-    Koha::Holds->search( { borrowernumber => $library->borrowernumber } )->count, 0,
-    'No hold is placed for a request we received'
-);
+ok( !request('9006'), 'A request to us does not become an ILL request' );
+is( Koha::ILL::Requests->search->count, $requests_before,   '... no request is written' );
+is( Koha::Biblios->search->count,       $biblios_before_out, '... no record is written' );
+is( Koha::Patrons->search->count,       $patrons_before,     '... and no patron' );
+ok( !Koha::Patrons->find( { cardnumber => $lib_code } ), 'The receiving library is not added as a patron' );
+is( scalar @library_lookups, 0, '... Libris is not asked about it' );
 
-# A Remitterad request to us is imported (OUT_REM), and left alone once it is closed
+# The direction can be forced too, and Remitterad is no different
 my $remitted = sample_request(
     {
         lf_number         => '9007', request_id => 'Tst-9007', active_library => 'Tst', bib_id => '', status => 'Remitterad',
         receiving_library => { name => 'Testbib', library_code => $lib_code }
     }
 );
-process( $remitted, { mode => 'recent' } );
-is( request('9007')->status, 'OUT_REM', 'A Remitterad request to us is imported as OUT_REM' );
-request('9007')->status('OUT_AVSL')->store;
-process( $remitted, { mode => 'recent' } );
-is( request('9007')->status, 'OUT_AVSL', 'A closed request to us (OUT_AVSL) is not touched' );
+process( $remitted, { mode => 'outgoing', direction => 'OUT' } );
+ok( !request('9007'), 'direction => OUT is skipped too' );
+is( $processor->_process_request( $config, $to_us->(), { mode => 'recent' } ), 'supply', 'the answer is supply' );
+{
+    my $out = '';
+    open my $fh, '>', \$out or die $!;
+    my $old = select $fh;
+    process( $to_us->(),                         { mode => 'recent', verbose => 1 } ) for 1;
+    process( $remitted,                          { mode => 'recent' } );
+    select $old;
+    close $fh;
+    like( $out, qr/^1 request\(s\) to us skipped: handled by the supply driver$/m, 'verbose says how many were skipped' );
+}
+is( scalar @library_lookups, 0, '... still without asking Libris' );
 
-# The same library again: not added twice, and only changed if update_library_data is 1
+# A legacy row that was not migrated is left alone, whatever its status
+{
+    my $legacy = $builder->build_object(
+        { class => 'Koha::ILL::Requests', value => { backend => 'Libris', status => 'OUT_UTEL', orderid => '9008' } } );
+    process( { %$remitted, lf_number => '9008', status => 'Levererad', title => 'Annan titel' }, { mode => 'recent' } );
+    is( request('9008')->status, 'OUT_UTEL', 'An unmigrated legacy request to us is not updated' );
+}
+
+# A request that was migrated to a supply request (OUT_MIGRATED) is never touched by the import
+{
+    my $r = $builder->build_object(
+        { class => 'Koha::ILL::Requests', value => { backend => 'Libris', status => 'OUT_MIGRATED', orderid => '9007' } } );
+    Koha::ILL::Request::Attribute->new( { illrequest_id => $r->id, type => 'title', value => 'Titel' } )->store;
+    my $snapshot = sub {
+        my $row = request('9007');
+        return {
+            status     => $row->status,
+            borrower   => $row->borrowernumber,
+            biblio     => $row->biblio_id,
+            attributes => { map { $_->type => $_->value } $row->extended_attributes->as_list },
+            comments   => Koha::ILL::Comments->search( { illrequest_id => $row->illrequest_id } )->count,
+        };
+    };
+    my $before = $snapshot->();
+    process( { %$remitted, status => 'Levererad', title => 'Annan titel' }, { mode => 'recent' } );
+    is_deeply( $snapshot->(), $before, 'A migrated request (OUT_MIGRATED) is not touched: status, attributes and comments are unchanged' );
+}
+
+# The receiving library helper itself is unchanged: not added twice, and only changed if update_library_data is 1
+my $library = Koha::Plugin::Com::OpenFifth::Libris::upsert_receiving_library( $config, $lib_code );
 $libris->redefine( get_data => sub { return { libraries => [ { name => 'Nytt namn', address1 => 'Gatan 2' } ] } } );
 my $call = sub { Koha::Plugin::Com::OpenFifth::Libris::upsert_receiving_library( $config, $lib_code ) };
 is( $call->()->borrowernumber, $library->borrowernumber, 'An existing library is found, not added again' );
