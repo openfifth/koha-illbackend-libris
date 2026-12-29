@@ -33,7 +33,7 @@ Set `libris_api_url` on the configuration page to a local HTTP server that
 answers the Libris ILL API (`/illrequests/<sigil>/outgoing`, `/illrequests/<sigil>/<id>`,
 `/libraries/<sigil>/<code>`), and run `process_ill_backend_wide_processors.pl`
 (see `Koha/Plugin/Com/OpenFifth/Libris/docs/cron.pod`). `dev/fake_libris.pl` is such a server, serving
-`t/fixtures/libris/` (`perl dev/fake_libris.pl daemon -l http://127.0.0.1:3999`). Use the container IP rather than the `*.kohadev.home` name
+`t/fixtures/libris/` (`perl dev/fake_libris.pl daemon -l http://127.0.0.1:3999`). To try the supply driver by hand on a disposable instance, `perl dev/seed_demo.pl` configures the plugin for that server (and sets the anonymous patron) and the poll fills the Supply requests page. That commits data the tests do not expect: run `perl dev/clean_demo.pl` before `prove`. Use the container IP rather than the `*.kohadev.home` name
 in a browser, set `SessionRestrictionByIP` to 0 and `ILLModule` to 1.
 
 ## Documentation
