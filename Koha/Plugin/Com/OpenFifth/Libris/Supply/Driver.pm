@@ -582,11 +582,12 @@ sub available_actions {
     my @ids = ( @{ $base{$native} || [] }, 'Close' );
 
     my %declaration = (
-        Read    => { id => 'Read', label => 'Läst', fields => [] },
+        Read    => { id => 'Read', label => 'Läst', fields => [], description => 'Markerar ärendet som läst hos Libris.' },
         Respond => {
-            id     => 'Respond',
-            label  => 'Svara',
-            fields => [
+            id          => 'Respond',
+            label       => 'Svara',
+            description => 'Skickar ditt svar till Libris.',
+            fields      => [
                 {
                     name     => 'response_id',
                     type     => 'select',

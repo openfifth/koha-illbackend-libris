@@ -53,7 +53,7 @@ my $driver = supply_driver();
 }
 
 subtest 'actions offered by state' => sub {
-    plan tests => 14;
+    plan tests => 15;
     my %want = (
         9101 => [ 'Read', 'Respond', 'Close' ],    # UTEL
         9103 => [ 'Respond', 'Close' ],            # LAST
@@ -73,6 +73,7 @@ subtest 'actions offered by state' => sub {
     is( scalar( grep { exists $_->{status} } @all ), 0, 'no action declares a status' );
     my ($close) = grep { $_->{id} eq 'Close' } @all;
     is( $close->{style}, 'danger', 'Close is a danger action' );
+    is_deeply( [ grep { !defined $_->{description} || $_->{description} !~ /\S/ } @all ], [], 'every action explains itself in its confirmation dialog' );
 
     my $finished = request_of(9106);
     $finished->transition( $finished->status, { driver_status => 'AVSL' } );
