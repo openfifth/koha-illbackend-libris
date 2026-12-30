@@ -136,10 +136,11 @@ sub _process_request {
     my $verbose = $opts->{verbose};
     my $debug   = $opts->{debug};
 
-    # If this request is marked with a "local" status we skip to the next request
+    # If this request is marked with a "local" status we skip to the next request. OUT_MIGRATED was set by the 2.0
+    # line, where the request is a supply request now: this import must not touch the legacy copy
     if ( Koha::ILL::Requests->find( { orderid => $req->{'lf_number'} } ) ) {
         my $old_stat = Koha::ILL::Requests->find( { orderid => $req->{'lf_number'} } )->status;
-        return if ( $old_stat && ( $old_stat eq 'IN_UTL' || $old_stat eq 'IN_RET' || $old_stat eq 'IN_AVSL' || $old_stat eq 'OUT_AVSL' ) );
+        return if ( $old_stat && ( $old_stat eq 'IN_UTL' || $old_stat eq 'IN_RET' || $old_stat eq 'IN_AVSL' || $old_stat eq 'OUT_AVSL' || $old_stat eq 'OUT_MIGRATED' ) );
     }
 
     return unless $req->{'request_id'};

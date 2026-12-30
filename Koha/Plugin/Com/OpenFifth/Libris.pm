@@ -1569,6 +1569,15 @@ sub status_graph {
             next_actions   => [ 'OUT_LAST', 'OUT_AVSL' ],
             ui_method_icon => 'fa-send-o',
         },
+        OUT_MIGRATED => {
+            prev_actions   => [ ],
+            id             => 'OUT_MIGRATED',
+            name           => 'Utlån Flyttad till Supply requests',
+            ui_method_name => 0,
+            method         => 0,
+            next_actions   => [ ],
+            ui_method_icon => '',
+        },
         OUT_AVSL => {
             prev_actions => [ ],
             id             => 'OUT_AVSL',

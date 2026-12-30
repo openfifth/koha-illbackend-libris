@@ -12,6 +12,10 @@ along with the comparison links — do not edit the heading or the links by hand
 
 ## [Unreleased]
 
+### Fixed
+
+- Requests with the status `OUT_MIGRATED` (set when the plugin was run as 2.0, which moves requests to us to supply requests) are left alone by Import and Refresh, so going back to 1.x does not overwrite them.
+
 ## [1.0.1] - 2026-12-23
 
 ### Added
